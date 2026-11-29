@@ -7,11 +7,11 @@
 > 赛题没有指定开发板和技术路线（答疑：只有推荐）；这里用 F103C8T6 是自选，
 > 寄存器裸机也能完成赛题，HAL / PlatformIO 只是备选。
 
-> **当前状态（2026-11-05，第 45 周）：底层验证阶段。**
-> E1（点亮 PA5）、E2（空循环闪灯）、E3（读 PB1）已经做过并在板上验证；
-> 当前 `main.c` 保留的是 E3 的“按住 PB1 点亮 PA5”（E1 / E3 见提交 `40ef7b8`）。
-> E4（按键消抖）、E5（SysTick 1ms）正在写，`hw.c` 的接口定型后，
-> 再把 OLED 和菜单接进来。
+> **当前状态（2026-11-29，第 48 周）：完整固件已跑通。**
+> 产物 `menu_fw.bin`（9592 B Flash / 3012 B RAM）：主菜单 7 屏、LED 控制屏
+> （1/2/4 直接控制 + 实时状态行）、信息屏三行；按键四路消抖、SysTick 1 ms、
+> 软件 I2C 接 SSD1306 全部在板上验证过。
+> `main.c` 已从“按住 PB1 点亮 PA5”的验证版换成板端主循环。
 >
 > 完整菜单固件此前在仓库外的试验工程里跑通过（英文 / 中文两版）；
 > 仓库内这份按“底层自己写、显示层复用现成模板”的方式重做，
@@ -68,20 +68,20 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 > `stub.c` 给 `action.c` 里的 `printf` / `time` 补空实现，所以**不用改 `action.c`**。
 > 当前体积：Flash 8800 B / RAM 3004 B。
 
-## 当前进度（2026-11-05）
+## 当前进度（2026-11-29）
 
-| 实验 | 状态 | 做了什么 / 还差什么 |
+| 实验 | 状态 | 做了什么 |
 |---|---|---|
-| E1 点亮 PA5 | ✅ | `hw_init()` 开 GPIOA 时钟、`CRL` 把 PA5 配成推挽输出；`led1_set()` 用 `BSRR` / `BRR` 置高、拉低 |
-| E2 空循环闪灯 | ✅ | 先验证“能按时间翻转”；后来 `main.c` 被 E3 的按键点灯版本替换 |
-| E3 读 PB1 | ✅ | PB1 配成上拉输入，按下读 0；当前 `main.c` 就是这一版 |
-| E4 按键消抖 | 进行中 | `hw.h` 已定 `keys_scan()`：每 5 ms 调一次，连续 3 次一致（约 15 ms）才认 |
-| E5 SysTick 1ms | 进行中 | `startup.c` 的向量表已留 `SysTick_Handler`；`hw.c` 还要补 `SysTick_Handler()` / `delay_ms()` / `millis()`（补齐前链接会报 `undefined reference to 'SysTick_Handler'`） |
-| 接 OLED | 待做 | `oled.c` / `gfx.c` / `font5x7.c` 已拷入 `src/`，`menu_board.c` 的渲染函数已写好，未加进构建 |
-| 接菜单 | 待做 | `menu.c` / `action.c` 在 `../menu/`，要一起编译；先接现有菜单，第 2 项的 1/2/4 按键**待确认**，要改再动 |
-| 第 2d 状态显示 | 待确认 | 若按赛题字面，LED 控制子菜单要 1 s 内显示两灯状态；`menu_board.c` 目前只画标题和菜单行 |
+| E1 点亮 PA5 | ✅ | `hw_init()` 开 GPIOA 时钟、`CRL` 把 PA5 配成推挽输出；`led1_set()` 用 `BSRR` / `BRR` |
+| E2 空循环闪灯 | ✅ | 验证过“能按时间翻转”，后来被按键版替换 |
+| E3 读 PB1 | ✅ | PB1 配成上拉输入，按下读 0 |
+| E4 按键消抖 | ✅ | `keys_scan()` 四路，每 5 ms 调一次、连续 3 次一致才算按下，只报“刚按下” |
+| E5 SysTick 1ms | ✅ | `SysTick_Handler` / `millis()` / `delay_ms()`；`LOAD=7999`、`CTRL=7` |
+| 接 OLED | ✅ | `oled.c` + `gfx_zh.c` + `font12.c`，软件 I2C（PB11/PB10），地址 0x3C |
+| 接菜单 | ✅ | `menu.c` / `action.c` / `id.c` 一起编译；`stub.c` 给 `printf` / `time` 补空实现 |
+| 第 2d 状态显示 | ✅ | `build_led()` 第 4 行写 `LED1 亮 LED2 灭`，`menu_tick` 状态变即置脏 |
 
-`hw.h` 里已经定好的接口：`hw_init()`、`delay_ms()`、`millis()`、`led1_set()`、
+`hw.h` 里定好的接口：`hw_init()`、`delay_ms()`、`millis()`、`led1_set()`、
 `led2_set()`、`keys_scan()`、`key1_pressed()`（PB1 的调试用单键读取）。
 
 ## 文件
@@ -92,14 +92,16 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 | `linker.ld` | 64 KB Flash / 20 KB RAM；中断向量表放 Flash 最前面 |
 | `src/startup.c` | 复位处理：把 `.data` 从 Flash 搬到 RAM、`.bss` 清零、跳 `main`；向量表 |
 | `src/regs.h` | RCC / GPIO / I2C / SysTick 的寄存器定义（不依赖 CMSIS） |
-| `src/hw.c` / `hw.h` | 时钟、SysTick 时基、延时、两颗 LED、按键扫描（**本人写**；E4 / E5 还在补） |
-| `src/main.c` | 当前硬件验证入口：按住 PB1 点亮 PA5（**本人写**） |
+| `src/hw.c` / `hw.h` | 时钟、SysTick 时基、延时、两颗 LED（PA5 / PB9）、四键扫描（**本人写**） |
+| `src/main.c` | 板端主循环：5 ms 扫键 → `menu_key` → 喂真实 dt → 脏了才重画（AI 写的接线层） |
+| `src/stub.c` | 给 `action.c` 的 `printf` / `time` 提供空实现，板端没有 libc（AI 写的接线层） |
+| `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新 |
 | `src/oled.c` / `oled.h` | 软件 I2C（PB11 / PB10）+ SSD1306 初始化、整屏按页刷新 |
 | `src/gfx.c` / `gfx.h` | 1 KB 显存 + 5x7 ASCII 文字（`gfx_text()` 等） |
 | `src/gfx_zh.c` + `font12.c` / `font12.h` | 12px 中文点阵，接口与 `gfx.c` 完全相同，编译时二选一 |
 | `src/font5x7.c` / `font5x7.h` | 英文 5x7 点阵 |
 | `src/menu_board.c` | 板端 `menu_render()`：清屏、标题居中、分隔线、菜单行、`oled_flush()` |
-| `../menu/menu.c`、`action.c` | 菜单逻辑与动作，板端与 PC 共用；还没接进来 |
+| `../menu/menu.c`、`action.c`、`id.c` | 菜单逻辑、动作、信息屏内容；板端与 PC 共用，编成 `build/*.o` |
 
 ## 代码来源
 
@@ -127,16 +129,15 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 
 ## 待办
 
-- [ ] E4 / E5 收尾：`hw.c` 补齐 `keys_scan()`、`SysTick_Handler()`、`delay_ms()`、
-      `millis()`、`led2_set()`，`hw_init()` 配齐 PB9 / PA5 / PC13 和四个按键。
-- [ ] 把 `oled.c` / `gfx.c` / 字库 / `menu_board.c` 加进 `Makefile`，先点亮屏幕。
-- [ ] 接 `../menu/menu.c` 与 `action.c`：先接现有菜单；第 2 项的按键语义**待确认**，
-      如果考核不接受现有菜单操作，再按赛题把 LED 控制屏改成按 1 / 2 / 4 直接控制。
-      然后把 `action.c` 的 `printf` / `time(NULL)` 换成
-      `led1_set()` / `led2_set()` / `millis()`，主循环把 `millis()` 的差值喂给 `menu_tick()`。
-- [ ] 第 2d 项（若按赛题字面）：板端 OLED 显示两灯实际状态（1 s 内），
-      需要 `action.c` 提供状态读取接口。
-- [ ] 第 3a 项：信息屏同屏显示姓名拼音 / 学号 / 变量 `a`（初值 0），
-      学号别再留 `2023000000` 占位。
+- [x] E4 / E5 收尾（11-22）：`keys_scan()`、`SysTick_Handler()`、`delay_ms()`、
+      `millis()`、`led2_set()`，`hw_init()` 配齐 PB9 / PA5 和四个按键。
+- [x] 把 `oled.c` / 字库 / `menu_board.c` 加进 `Makefile`（11-29）。
+- [x] 接 `../menu/menu.c` / `action.c` / `id.c`（11-29）：`stub.c` 补 `printf` / `time`，
+      主循环把 `millis()` 的差值喂给 `menu_tick()`。
+- [x] 第 2d 项：LED 屏第 4 行显示两灯实际状态，状态变即重画（11-29）。
+- [ ] 第 3a 项收尾：`var_a` + `a_get()` / `a_set()` + `int_to_text()`，
+      学号别留 `114514` 占位（录屏前换真值、录完改回）。
+- [ ] 第 3b / 3c：USART1（`PA9=TX` / `PA10=RX`）收发，`GET A` 与写值。
+- [ ] 第 4 项：等硬件（灰度 / 电机 / 驱动）。先 1 路灰度上屏，再扩到 5 路。
 - [ ] 板端字库按中文 / 英文选对（`gfx.c` 对 `gfx_zh.c`），否则中文画不出来。
 - [ ] 第 3 项：加最小 USART1 初始化 + 发送函数（`PA9=TX` / `PA10=RX`）。
