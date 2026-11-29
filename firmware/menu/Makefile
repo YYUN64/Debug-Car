@@ -12,9 +12,9 @@ BUILD_DIR  := build
 TARGET     := $(BUILD_DIR)/menu
 
 # 要编译的 .c 文件。以后再多几个就继续往后面加
-SRCS       := menu.c action.c menu_pc.c
+SRCS       := menu.c action.c id.c menu_pc.c
 
-$(TARGET): $(SRCS) action.h | $(BUILD_DIR)
+$(TARGET): $(SRCS) action.h menu.h id.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(SRCS) -o $@
 
 $(BUILD_DIR):

@@ -9,7 +9,7 @@
 
 #define FONT_ASCII_FIRST  32
 #define FONT_ASCII_COUNT  95
-#define FONT_CJK_COUNT    62
+#define FONT_CJK_COUNT    63
 
 extern const uint16_t font_cjk_cp[FONT_CJK_COUNT];
 extern const uint8_t font_cjk_bits[FONT_CJK_COUNT][24];

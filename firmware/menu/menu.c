@@ -9,7 +9,7 @@ char title[MAX_SCREEN][LINE_LEN] = {
 };
 char name[MAX_SCREEN][LINE][LINE_LEN] = {
     { "LED 控制", "信息显示", "巡线功能", "拓展功能" }, // 第0屏 主菜单
-    { "LED 1"   , "LED 2"   , "常亮"    , "交替"     }, // 第1屏 LED控制
+    { "LED 1"   , "LED 2"   , "常亮"    , "交替"     }, // 第1屏 LED控制 // 已废弃
     { "学号"    , "版本"    , "运行时间"             }, // 第2屏 信息显示
     { "启动巡线", "停止巡线", "巡线速度"             }, // 第3屏 巡线功能
     { "蜂鸣器"  , "舵机测试", "LED 流水灯"           }, // 第4屏 拓展功能
@@ -54,6 +54,19 @@ void menu_init (void) {
 // 处理按键
 void menu_key (int key) {
 	int next = -1; // 初始化
+
+	// LED 控制屏：赛题要求直接按 1 / 2 / 4（答疑明确不接受“移箭头 + 按 3 执行”）
+	if (screen == 1) {
+		if (key == 1) led_toggle_all();   // 两灯常灭 ↔ 常亮
+		if (key == 2) led_alt_start();    // 两灯交替
+		if (key == 4) {                   // 返回前先灭灯
+			led_all_off();
+			screen = 0;
+			cursor[0] = 0;
+		}
+		need_draw = 1;
+		return;
+	}
 	switch (key) {
 
 		// 向上走（循环）
@@ -96,8 +109,39 @@ void menu_key (int key) {
 }
 
 
+// 把 src 抄进 dst（板端没有 strcpy）
+void copy_text(char *dst, const char *src) { // 填哪里 填什么（menu.h 声明，id.c 也用）
+	int i = 0;
+	while (src[i] != '\0') {
+		dst[i] = src[i];
+		i++;
+	}
+	dst[i] = '\0';
+}
+
+// LED 控制屏（第 1 屏）专用：固定四行，1/2/4 直接控制
+static void build_led(void) {
+	copy_text(lines[0], "1 常亮 / 常灭");
+	copy_text(lines[1], "2 交替闪烁");
+	copy_text(lines[2], "4 回主菜单");
+
+	// 第 4 行：两灯的实际状态（赛题要求 1 秒内更新）
+	if (led_state(0) == 1 && led_state(1) == 1)  copy_text(lines[3], "LED1 亮  LED2 亮");
+	else if (led_state(0) == 1)                  copy_text(lines[3], "LED1 亮  LED2 灭");
+	else if (led_state(1) == 1)                  copy_text(lines[3], "LED1 灭  LED2 亮");
+	else                                         copy_text(lines[3], "LED1 灭  LED2 灭");
+}
+
 // 构建字符内容
 static void build(void) {
+	if (screen == 1) { // LED 控制屏不走通用列表
+		build_led();
+		return;
+	}
+	if (screen == 2) {
+		build_info();
+		return;
+	}
     int i, j, n;
     for (i = 0; i < LINE; i++) { // 判断这个OLED屏幕有多少行数
     	if(i < count[screen]) { // 判断这一屏有多少有效文本输出
@@ -131,7 +175,15 @@ void menu_draw(void) {
 
 // LED 交替翻转 action.c
 void menu_tick(int ms) {
+	int a0 = led_state(0);
+	int a1 = led_state(1);
+
 	tick(ms);
+
+	// 灯的实际状态变了（交替每 500ms 翻一次）→ 让主循环重画状态行
+	if (led_state(0) != a0 || led_state(1) != a1) {
+		need_draw = 1;
+	}
 }
 
 // 询问是否要重新画屏

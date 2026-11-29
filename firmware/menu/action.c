@@ -9,6 +9,10 @@ static int led_on      = 0;   // LED
 static int motor_pwr   = 0;   // 电机旋转
 static int motor_speed = 60;  // 电机速度，60 到 100
 
+static int var_a = 0;
+int  a_get(void) { return var_a; }
+void a_set(int v) { var_a = v; }
+
 // Time Record
 static time_t start_time = 0; // 开机
 void action_init(void) {      // 初始化
@@ -122,27 +126,6 @@ void tick(int ms) {                   // 输入ms
 	printf("  >> 交替：LED 1 %s LED 2 %s\n",
 			led_pwr[0] ? "亮" : "灭", led_pwr[1] ? "亮" : "灭");
 }
-/*
-使用 if + else 便于理解，2个版本后删除
-void tick(int ms)
-{
-	if (led_alt_on == 0) return;
-	else {
-		led_alt_ms += ms;
-		if (led_alt_ms < 500) return;
-		else {
-			led_alt_ms -= 500;
-			led_alt_phase = 1 - led_alt_phase;
-
-			for(int i = 0; i < 2; i++) {
-				led_pwr[i] = (led_alt_phase == i);
-			}
-			printf("  >> 翻转：LED 1=%s，LED 2=%s\n",
-				led1_on ? "亮" : "灭", led2_on ? "亮" : "灭");
-		}
-	}
-}
-*/
 
 /* 画屏时调用，打印当前状态，方便自己验收动作有没有生效 */
 void show_status(void)
@@ -154,4 +137,48 @@ void show_status(void)
            motor_pwr  ? "转" : "停",
            motor_speed
         );
+}
+
+/* ============================================================
+ *  第 2 项：LED 控制子菜单里直接按 1 / 2 / 4（2026-11-29 加）
+ *  只改状态，不动 tick() 的 500ms 算法；硬件那一步由平台层做。
+ * ============================================================ */
+
+int led_state(int i) {
+	if (i == 0) return led_pwr[0];
+	return led_pwr[1];
+}
+
+// 两灯常亮 ↔ 常灭：只要不是“都亮”，就都点亮；都亮则都灭
+void led_toggle_all(void) {
+	int on = 1;
+
+	if (led_pwr[0] == 1 && led_pwr[1] == 1) {
+		on = 0;
+	}
+
+	led_shift = 0;    // 停掉交替，否则后台还在翻
+	led_ms    = 0;
+	led_on    = 1 - on; // 让以后重新开始交替时从相反相位接上
+
+	led_pwr[0] = on;
+	led_pwr[1] = on;
+}
+
+// 两灯都灭
+void led_all_off(void) {
+	led_shift = 0;
+	led_ms    = 0;
+	led_on    = 0;
+	led_pwr[0] = 0;
+	led_pwr[1] = 0;
+}
+
+// 开始交替：一开始 LED1 亮、LED2 灭，之后每 500ms 翻一次
+void led_alt_start(void) {
+	led_shift = 1;
+	led_ms    = 0;
+	led_on    = 0;
+	led_pwr[0] = 1;
+	led_pwr[1] = 0;
 }

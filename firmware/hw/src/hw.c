@@ -89,7 +89,7 @@ static int key_raw(int i) {
 	if (i == 0) return ((GPIOB->IDR & (1U << 1)) == 0U); // PB1 = 键 1 
 	if (i == 1) return ((GPIOB->IDR & (1U << 0)) == 0U); // PB0 = 键 2 
 	if (i == 2) return ((GPIOA->IDR & (1U << 7)) == 0U); // PA7 = 键 3 
-	if (i == 3) return ((GPIOA->IDR & (1U << 6)) == 0U); // PA6 = 键 4 
+	return ((GPIOA->IDR & (1U << 6)) == 0U); // PA6 = 键 4 
 }
 
 int keys_scan(void) {

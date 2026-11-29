@@ -30,4 +30,14 @@ void tick(int ms); // 计时
  * 这个纯粹是方便你自己验收，用不上可以整段删掉。 */
 void show_status(void);
 
+/* ---- 第 2 项 LED 控制（2026-11-29 加）----
+ * 赛题要求：LED 控制子菜单里直接按 1 / 2 / 4，
+ *   1 = 两灯常灭 ↔ 常亮；2 = 两灯交替；4 = 返回主菜单（且两灯常灭）。
+ * 这三个函数只改 action.c 里的状态，真正驱动 LED 的那一步由
+ * 平台层负责（板端在 main.c 里按 led_state() 调 led1_set/led2_set）。 */
+int  led_state(int i);      /* 第 i 个灯现在亮不亮：1 亮 / 0 灭 */
+void led_toggle_all(void);  /* 两灯常亮 ↔ 常灭（会停掉交替） */
+void led_all_off(void);     /* 两灯都灭，并停掉交替 */
+void led_alt_start(void);   /* 开始交替：一个亮一个灭，之后每 500ms 翻 */
+
 #endif /* ACTION_H */
