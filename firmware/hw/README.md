@@ -43,8 +43,9 @@
 ```bash
 cd firmware/hw
 
-make             # 产物：led_test.elf / led_test.hex / led_test.bin
-make flash       # st-flash write led_test.bin 0x08000000
+make             # 产物：menu_fw.elf / menu_fw.hex / menu_fw.bin（中文版）
+make LANG=en     # 英文版（5x7 字库）
+make flash       # st-flash write menu_fw.bin 0x08000000
 ```
 
 工具链在仓库根目录的 `nix-shell` 里（`gcc-arm-embedded` + `stlink`）：
@@ -61,11 +62,11 @@ nix-shell --run 'make -C firmware/hw flash'
 make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 ```
 
-> **当前 `Makefile` 只编译三个文件**：`src/main.c`、`src/startup.c`、`src/hw.c`，
-> 产物名是 `led_test`。`oled.c`、`gfx.c`、字库、`menu_board.c` 已经在 `src/` 里，
-> 但**还没加进 `SRCS`**；`LANG ?= en` 也是试验版留下的，暂时没生效。
-> 等菜单接入时再改 `SRCS` / `NAME`，并像试验版那样用 `LANG` 在英文 5x7 和中文 12px
-> 字库之间二选一。
+> **构建内容（2026-11-29）**：本目录编 `main.c / startup.c / hw.c / stub.c /
+> oled.c / menu_board.c`，加上 `../menu/menu.c` 和 `../menu/action.c`（不复制源码），
+> 字库按 `LANG` 二选一（默认中文 `gfx_zh.c + font12.c`），产物 `menu_fw.bin`。
+> `stub.c` 给 `action.c` 里的 `printf` / `time` 补空实现，所以**不用改 `action.c`**。
+> 当前体积：Flash 8800 B / RAM 3004 B。
 
 ## 当前进度（2026-11-05）
 

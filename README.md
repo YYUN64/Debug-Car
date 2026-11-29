@@ -18,10 +18,10 @@
 |---|---|---|---|---|
 | 1a | 3 | 主菜单：上电即显示；箭头默认首行；按键 1/2 移动；至少 4 项（LED 控制 / 信息显示 / 巡线功能 / 拓展功能） | `firmware/menu/menu.c` | PC 版已满足；板端未接 |
 | 1b | 3 | 按键 3 进入选中的子菜单；在子菜单按键 4 返回主菜单 | `firmware/menu/menu.c` | PC 版已满足（一级子菜单）；板端未接 |
-| 2a | 2 | **在 LED 控制子菜单里**：按 1 两灯常灭→常亮，再按 1 常亮→常灭 | `menu.c` + `action.c` | **待确认**：现在 1/2 是移动箭头，“常亮”是菜单项，按 3 才执行；再按 3 只重新常亮，不会切灭 |
-| 2b | 2 | **在 LED 控制子菜单里**：按 2 两灯交替闪烁；3 轮 × 30 s 内不得同亮、同灭或停 | `action.c` 的 `tick()` | 交替逻辑已有；按键入口**待确认**，PC 版没喂 `tick()` |
-| 2c | 1 | 按 4 返回主菜单后，两灯常灭 | `menu.c` | **待确认**：4 只返回，不熄灭 |
-| 2d | 1 | LED 状态改变后 1 s 内，OLED 子菜单显示两灯实际亮灭 | `action.c` + `menu_board.c` | **待确认**：PC 有终端状态行，板端没有 |
+| 2a | 2 | **在 LED 控制子菜单里**：按 1 两灯常灭→常亮，再按 1 常亮→常灭 | `menu.c` + `action.c` | ✅ 已改（2026-11-29）：LED 控制屏专用，按 1 直接切两灯；待上板复验 |
+| 2b | 2 | **在 LED 控制子菜单里**：按 2 两灯交替闪烁；3 轮 × 30 s 内不得同亮、同灭或停 | `action.c` 的 `tick()` | ✅ 已改：按 2 直接开始交替（500 ms 翻一次）；待 3 轮实测 |
+| 2c | 1 | 按 4 返回主菜单后，两灯常灭 | `menu.c` | ✅ 已改：按 4 先灭灯再回主菜单 |
+| 2d | 1 | LED 状态改变后 1 s 内，OLED 子菜单显示两灯实际亮灭 | `menu.c` + `menu_board.c` | ✅ 已改：屏幕第 4 行显示 `LED1 亮 LED2 灭`，状态变即重画 |
 | 3a | 2 | 信息显示：姓名（拼音）、学号、变量 `a`（初值 0） | `menu.c` / `action.c` | 当前把“学号 / 版本 / 运行时间”拆成 3 个菜单项逐条显示，学号还是占位值，缺姓名和 `a`；建议改成同屏显示 |
 | 3b | 3 | 上位机经串口发值修改变量 `a` | 未建 | 未开始 |
 | 3c | 3 | 上位机发 `GET A` 读回 `a`；0、正数、负数 3 次一致 | 未建 | 未开始 |
@@ -84,9 +84,11 @@
             └── menu_board.c  板端 menu_render()：把菜单画到 OLED
 ```
 
-> `firmware/hw/` 现在还在搭底层：`Makefile` 只编译 `main.c / startup.c / hw.c`，
-> 产物是 `led_test.bin`。OLED、字库、`menu_board.c` 已经放进 `src/`，
-> 等菜单接入时再加进构建。详见 [`firmware/hw/README.md`](firmware/hw/README.md)。
+> `firmware/hw/` 的构建已接上菜单（2026-11-29）：`Makefile` 编
+> `main.c / startup.c / hw.c / stub.c / oled.c / menu_board.c` + `../menu/menu.c`、
+> `../menu/action.c`，产物 `menu_fw.bin`（中文版；`make LANG=en` 切英文）。
+> 其中 `main.c`（主循环）、`stub.c`（`printf`/`time` 空实现）、`Makefile` 是
+> “逻辑与硬件的接线层”，详见 [`firmware/hw/README.md`](firmware/hw/README.md)。
 
 ## 关键约束（决定了整个工程架构）
 
@@ -164,7 +166,7 @@ cd ~/git/Debug-Car
 nix-shell                        # gcc / make / arm-none-eabi-gcc / st-flash
 
 make -C firmware/menu run        # 1) 电脑上跑菜单，不需要板子
-make -C firmware/hw              # 2) 编译板端工程，产物 firmware/hw/led_test.bin
+make -C firmware/hw              # 2) 编译板端工程，产物 firmware/hw/menu_fw.bin
 make -C firmware/hw flash        # 3) ST-Link 烧录
 ```
 
@@ -194,7 +196,7 @@ make -C firmware/hw flash        # 3) ST-Link 烧录
 
 | 手头有什么 | 怎么烧 |
 |---|---|
-| ST-Link（现在用的） | `make -C firmware/hw flash`，或 `st-flash write firmware/hw/led_test.bin 0x08000000` |
+| ST-Link（现在用的） | `make -C firmware/hw flash`，或 `st-flash write firmware/hw/menu_fw.bin 0x08000000` |
 | 只有 USB 转串口 | F103 自带 ROM 引导：BOOT0 接 1 再上电，用 `stm32flash` 走 USART1（`PA9=TX` / `PA10=RX`） |
 
 **验收标准**：烧录后现象对得上 —— 当前这版是“按住 PB1，PA5 上的 LED 亮；松开灭”。
@@ -258,5 +260,17 @@ make -C firmware/hw flash        # 3) ST-Link 烧录
   （`startup.c`、`linker.ld`、`regs.h`、`oled.c`、`gfx.c`、`gfx_zh.c`、
   `font5x7.c`、`font12.c`）是**复用的模板，由 AI 生成**；本人已逐段读懂用途，
   能讲清“向量表为什么在 Flash 开头、1KB 显存怎么按页刷给 SSD1306”。
-- `hw.c`、`main.c`、`menu.c`、`menu_pc.c` 由本人编写；AI 只做审阅、讲解和查错。
+- `hw.c`、`menu.c`、`menu_pc.c`、`menu_board.c` 由本人编写；AI 只做审阅、讲解和查错。
+- **2026-11-29：按本人要求，AI 编写了“逻辑与硬件的接线层”**——
+  `firmware/hw/Makefile`、`firmware/hw/src/main.c`（主循环：5 ms 扫键 / 喂真实 dt /
+  脏了才重画）、`firmware/hw/src/stub.c`（板端 `printf` / `time` 的空实现，
+  目的是不必改动本人写的 `action.c`）。这三处只做“把菜单逻辑接到硬件”，
+  本人已读懂数据流（`keys_scan → menu_key → build → menu_render → oled_flush`）。
+- **2026-11-29：第 2 项按键改法也由 AI 按本人要求实现**（`menu.c` 的 `build_led()` /
+  `screen == 1` 分支、`action.c` 的 `led_state` / `led_toggle_all` / `led_all_off` /
+  `led_alt_start`），本人理解原理：LED 控制屏固定四行，1 切常亮/常灭、2 开始交替、
+  4 灭灯并返回；状态变即置脏，主循环重画状态行。
+- **2026-11-29：`font12.c` 的两处字模修补也由 AI 做**：`灭` 缺顶部一横（补一行并整体下移）、
+  新增 `回` 字（原字库没有，导致“返回”显示成空白）。字库是用 `tools/genfont.py`
+  从字体生成的，这两处是手工补的点阵，以后重新生成字库时会被覆盖。
 - `action.h` 沿用 AI 初版的文件说明注释，本人补了 `tick(ms)` 的声明。
