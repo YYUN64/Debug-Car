@@ -183,11 +183,10 @@ make -C firmware/hw flash        # 3) ST-Link 烧录
 |---|---|
 | 主控 | STM32F103C8T6 最小系统板（Blue Pill），chipid `0x410`，**64 KB Flash / 20 KB SRAM** |
 | 调试器 | ST-Link V2（克隆，SWD 四线：`3.3V` / `GND` / `SWDIO=PA13` / `SWCLK=PA14`，`NRST` 可选） |
-| OLED | SSD1306 128×64，**软件 I2C**：`SCL=PB11`、`SDA=PB10`，地址 `0x3C`（也会探 `0x3D`） |
-| 按键 1 / 2 | `PB1` / `PB0`，内部上拉、按下接 GND |
-| 按键 3 / 4 | `PA7` / `PA6`，同上 |
-| LED 1 / LED 2 | 外接 `PA5` / `PB9`，**高电平点亮**，各串 330Ω 到 GND（红色 LED）；`PA4` 试过但无输出，弃用 |
-| 板载 LED | `PC13`，低电平点亮；现在只作“屏幕没应答”的故障闪灯 |
+| OLED | SSD1306 128×64，**软件 I2C**：`SCL=PB8`、`SDA=PB9`（方案 C：用朋友车上的屏），地址 `0x3C` |
+| 按键 1 / 2 | `PA0` / `PA1`（他板上的 NEXT / CONFIRM），内部上拉、按下接 GND |
+| 按键 3 / 4 | `PC14` / `PC15`，**需要飞线加两个按键** |
+| LED 1 / LED 2 | `PC13`（板载，**低电平亮**）/ `PB5`（外接，高电平亮，**需要加一个 LED**） |
 | 串口 | 未接（USB-TTL 已到）；固件里还没有 USART 代码，等第 3 项 |
 
 > 供电只选一种：ST-Link 的 `3.3V` 或板子的 USB，不要同时接。

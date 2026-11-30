@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <time.h>
 #include "action.h"
+#include "follow.h"
 
 static int led_pwr[2]  = {0}; // LED 电源 0 灭 1 亮
 static int led_shift   = 0;   // 交替闪烁
@@ -59,11 +60,13 @@ void do_action(int oled, int arrow) {
 		case 3:
 		if(arrow == 0) {
 			motor_pwr = 1;
-			printf("  >> 电机启动，速度 %d\n", motor_speed);
+			follow_start();          /* 板端：真正开始循迹；PC 版是空实现 */
+			printf("  >> 巡线开始（电机启动，速度 %d）\n", motor_speed);
 		}
 		else if(arrow == 1) {
 			motor_pwr = 0;
-			printf("  >> 电机停止\n");
+			follow_stop();
+			printf("  >> 巡线停止\n");
 		}
 		else if(arrow == 2) {
 			if(motor_speed == 100) motor_speed = 60;

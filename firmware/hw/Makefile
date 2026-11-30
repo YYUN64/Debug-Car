@@ -19,8 +19,8 @@ SIZE    := $(TOOLCHAIN)size
 # 字库二选一：gfx.c 和 gfx_zh.c 接口相同，不能同时编
 LANG ?= zh
 
-SRCS := src/main.c src/startup.c src/hw.c src/stub.c \
-        src/oled.c src/menu_board.c
+SRCS := src/main.c src/startup.c src/hw.c src/stub.c src/motor.c src/track.c \
+        src/follow.c src/oled.c src/menu_board.c
 
 ifeq ($(LANG),en)
 SRCS += src/gfx.c src/font5x7.c

@@ -186,6 +186,11 @@ void menu_tick(int ms) {
 	}
 }
 
+// 强制重画（循迹运行时每 100ms 刷一次传感器条）
+void menu_mark_dirty(void) {
+	need_draw = 1;
+}
+
 // 询问是否要重新画屏
 int menu_dirty(void) {
 	int ready = need_draw;

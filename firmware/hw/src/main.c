@@ -1,14 +1,12 @@
 /**
   ******************************************************************************
   * @file    main.c
-  * @brief   板端主循环：扫键 → 喂时间 → 脏了才重画
+  * @brief   板端主循环：扫键 → 喂时间 → 循迹控制 → 脏了才重画
   *
-  * 这一层只做“接线”，逻辑全在 ../menu：
-  *   menu_init()   回主菜单、清 cursor
-  *   menu_key(k)   处理一个键（1 上 / 2 下 / 3 进入 / 4 返回）
-  *   menu_tick(ms) 把真实流逝的毫秒喂给 action.c 的 tick()（LED 交替靠它）
-  *   menu_dirty()  读一次就清 0，避免每圈都刷屏
-  *   menu_draw()   build() 填 lines[][]，再 menu_render() 送屏
+  * 这一层只做“接线”：
+  *   hw_init / oled_init / motor_init / track_init   开机初始化
+  *   menu_*                                          菜单（../menu）
+  *   follow_tick                                     循迹（follow.c）
   ******************************************************************************
   */
 
@@ -16,24 +14,31 @@
 #include "menu.h"
 #include "action.h"
 #include "oled.h"
+#include "motor.h"
+#include "track.h"
+#include "follow.h"
 
 int main(void) {
 	uint32_t now;
 	uint32_t last_scan = 0;
 	uint32_t last_tick = 0;
+	uint32_t last_follow = 0;
+	uint32_t last_run_draw = 0;
 	int key;
-	int led1_now = -1;   /* 上一次同步给硬件的状态，-1 = 还没同步过 */
+	int led1_now = -1;
 	int led2_now = -1;
 
 	hw_init();      /* 时钟 / 引脚 / SysTick 1ms */
-	oled_init();    /* 软件 I2C + SSD1306，内含 delay_ms(100) 等上电 */
+	oled_init();    /* 软件 I2C + SSD1306 */
+	motor_init();   /* TB6612 + TIM1 PWM */
+	track_init();   /* 五路灰度 */
 	menu_init();
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {
 		now = millis();
 
-		/* 每 5ms 扫一次键（keys_scan 内部按“连续 3 次一致”消抖） */
+		/* 每 5ms 扫一次键（两键：NEXT / CONFIRM，长按 CONFIRM = 返回） */
 		if (now - last_scan >= 5) {
 			last_scan = now;
 			key = keys_scan();
@@ -42,11 +47,23 @@ int main(void) {
 			}
 		}
 
-		/* 把真实间隔喂进去：写死 tick(1) 会让 LED 交替变慢/卡住 */
+		/* 把真实间隔喂给菜单（LED 交替靠它） */
 		menu_tick((int)(now - last_tick));
 		last_tick = now;
 
-		/* 把 action.c 记的灯状态落到引脚上（变了才写寄存器） */
+		/* 循迹控制：5ms 一次 */
+		if (now - last_follow >= 5) {
+			follow_tick((int)(now - last_follow));
+			last_follow = now;
+		}
+
+		/* 跑起来时每 100ms 刷一次屏幕（传感器条要跟着变） */
+		if (follow_running() == 1 && now - last_run_draw >= 100) {
+			last_run_draw = now;
+			menu_mark_dirty();
+		}
+
+		/* 把 action.c 记的灯状态落到引脚（变了才写寄存器） */
 		if (led_state(0) != led1_now) {
 			led1_now = led_state(0);
 			led1_set(led1_now);
@@ -56,7 +73,7 @@ int main(void) {
 			led2_set(led2_now);
 		}
 
-		/* 只有状态变了才重画：整屏刷一次约 150ms，每圈刷会卡住按键 */
+		/* 只有状态变了才重画：整屏刷一次约 150ms */
 		if (menu_dirty()) {
 			menu_draw();
 		}

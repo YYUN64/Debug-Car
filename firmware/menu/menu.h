@@ -9,6 +9,7 @@ void menu_init(void);
 void menu_key(int key);
 void menu_draw(void);
 int  menu_dirty(void);     /* 1 = 需要重画；读完自动清 0 */
+void menu_mark_dirty(void); /* 强制下一次重画（循迹跑起来时刷状态） */
 void menu_tick(int ms);
 
 /* 各平台自己实现：电脑用 printf，板子用 OLED */

@@ -61,6 +61,30 @@ typedef struct
     volatile uint32_t CALIB;
 } SysTick_TypeDef;
 
+typedef struct
+{
+    volatile uint32_t CR1;
+    volatile uint32_t CR2;
+    volatile uint32_t SMCR;
+    volatile uint32_t DIER;
+    volatile uint32_t SR;
+    volatile uint32_t EGR;
+    volatile uint32_t CCMR1;
+    volatile uint32_t CCMR2;
+    volatile uint32_t CCER;
+    volatile uint32_t CNT;
+    volatile uint32_t PSC;
+    volatile uint32_t ARR;
+    volatile uint32_t RCR;
+    volatile uint32_t CCR1;
+    volatile uint32_t CCR2;
+    volatile uint32_t CCR3;
+    volatile uint32_t CCR4;
+    volatile uint32_t BDTR;
+    volatile uint32_t DCR;
+    volatile uint32_t DMAR;
+} TIM_TypeDef;
+
 /* ---------------- 外设基地址 ---------------- */
 
 #define RCC      ((RCC_TypeDef *)      0x40021000UL)
@@ -70,6 +94,7 @@ typedef struct
 #define I2C1     ((I2C_TypeDef *)      0x40005400UL)   /* 旧接线（PB6/PB7），现在不用 */
 #define I2C2     ((I2C_TypeDef *)      0x40005800UL)   /* 备用：现在用软件 I2C（PB11=SCL / PB10=SDA） */
 #define SYSTICK  ((SysTick_TypeDef *)  0xE000E010UL)
+#define TIM1     ((TIM_TypeDef *)      0x40012C00UL)
 
 /* ---------------- 寄存器位 ---------------- */
 
@@ -77,6 +102,7 @@ typedef struct
 #define RCC_APB2ENR_IOPAEN      (1UL << 2)
 #define RCC_APB2ENR_IOPBEN      (1UL << 3)
 #define RCC_APB2ENR_IOPCEN      (1UL << 4)
+#define RCC_APB2ENR_TIM1EN      (1UL << 11)
 #define RCC_APB1ENR_I2C1EN      (1UL << 21)
 #define RCC_APB1ENR_I2C2EN      (1UL << 22)
 
@@ -94,6 +120,17 @@ typedef struct
 #define SYSTICK_CTRL_TICKINT    (1UL << 1)
 #define SYSTICK_CTRL_CLKSOURCE  (1UL << 2)
 #define SYSTICK_CTRL_COUNTFLAG  (1UL << 16)
+
+/* TIM1（电机 PWM，CH1=PA8 / CH4=PA11） */
+#define TIM_CR1_CEN             (1UL << 0)
+#define TIM_EGR_UG              (1UL << 0)
+#define TIM_CCMR1_OC1PE         (1UL << 3)
+#define TIM_CCMR1_OC1M_PWM1     (0x6UL << 4)
+#define TIM_CCMR2_OC4PE         (1UL << 11)
+#define TIM_CCMR2_OC4M_PWM1     (0x6UL << 12)
+#define TIM_CCER_CC1E           (1UL << 0)
+#define TIM_CCER_CC4E           (1UL << 12)
+#define TIM_BDTR_MOE            (1UL << 15)
 
 /* 板载 LED：PC13，低电平点亮 */
 #define LED_PIN                 13U
