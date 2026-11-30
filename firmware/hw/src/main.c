@@ -27,6 +27,7 @@ int main(void) {
 	uint32_t last_follow = 0;
 	uint32_t last_run_draw = 0;
 	uint32_t last_hb = 0;
+	uint32_t last_enc = 0;
 	int key;
 	int led1_now = -1;
 	int led2_now = -1;
@@ -42,8 +43,14 @@ int main(void) {
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {
-		encoder_update();   /* 每圈都读，越勤越准 */
 		now = millis();
+
+		/* 编码器 1ms 轮询一次：太快会把导线毛刺也数进去（实测 5 秒 15000 个脉冲） */
+		if (now - last_enc >= 1) {
+			last_enc = now;
+			encoder_update();
+		}
+
 
 		/* 每 5ms 扫一次键（两键：NEXT / CONFIRM，长按 CONFIRM = 返回） */
 		if (now - last_scan >= 5) {
