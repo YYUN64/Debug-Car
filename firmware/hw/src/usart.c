@@ -3,7 +3,8 @@
   * @file    usart.c
   * @brief   调试串口：USART1（PA9=TX / PA10=RX），115200 8N1，轮询发送
   *
-  * 主频 8MHz：BRR = 8MHz / 115200 ≈ 69.44 → 0x457（误差 0.08%）
+  * 主频 8MHz：USARTDIV = 8MHz / (16 × 115200) = 4.34 → BRR = 0x45
+ * （写成 8MHz/115200=69.4 是错的，那样实际只有 7200 波特）
   ******************************************************************************
   */
 
@@ -17,7 +18,7 @@ void uart_init(void) {
 	GPIOA->CRH = (GPIOA->CRH & ~(0xFU << 4))  | (0xBU << 4);
 	GPIOA->CRH = (GPIOA->CRH & ~(0xFU << 8))  | (0x4U << 8);
 
-	USART1->BRR = 0x457U;
+	USART1->BRR = 0x45U;
 	USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
 }
 
