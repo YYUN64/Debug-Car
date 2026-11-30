@@ -19,6 +19,7 @@
 #include "motor.h"
 #include "track.h"
 #include "usart.h"
+#include "encoder.h"
 
 /* ---------------- 速度与转向 ---------------- */
 #define TRACK_BASE_SPEED      200
@@ -46,6 +47,7 @@
 #define RING_EXIT_MS          500     /* 拐出环持续多久 */
 #define RING_MIN_LAP_MS       2500    /* 至少绕这么久才允许出环 */
 #define RING_COOLDOWN_MS      1200    /* 出环后多久不再认岔口 */
+#define RING_LAP_COUNTS       0       /* >0 时用“里程”判出环：进环后走了这么多脉冲就出环（0=关，先用日志量） */
 #define RING_TURN_PWM         200
 #define RING_TURN_INNER       70
 
@@ -63,6 +65,8 @@ static int ring_ms = 0;         /* 进环后经过的时间 */
 static int ring_turn_ms = 0;    /* 强制拐弯剩余时间 */
 static int ring_turn_dir = 0;   /* 强制拐弯方向 */
 static int ring_cool = 0;       /* 出环冷却 */
+static int ring_l0 = 0;         /* 进环时的左轮计数 */
+static int ring_r0 = 0;         /* 进环时的右轮计数 */
 
 static int dbg_ms = 0;
 
@@ -94,6 +98,10 @@ static void dbg_line(int st, int pos, int l, int r) {
 	uart_put_int(track_count());
 	uart_putc(',');
 	uart_put_int(ring_state);
+	uart_putc(',');
+	uart_put_int(encoder_left());
+	uart_putc(',');
+	uart_put_int(encoder_right());
 	uart_putc('\r');
 	uart_putc('\n');
 }
@@ -136,7 +144,7 @@ void follow_start(void) {
 	ring_turn_dir = 0;
 	ring_cool = 0;
 	dbg_ms = 0;
-	uart_puts("mask,pos,st,l,r,cnt,ring\r\n");
+	uart_puts("mask,pos,st,l,r,cnt,ring,lc,rc\r\n");
 	motor_stop();
 }
 
@@ -212,9 +220,24 @@ void follow_tick(int ms) {
 		if (ring_state == 0 && ring_cool == 0) {
 			ring_state = 1;                       /* 进环 */
 			ring_ms = 0;
+			ring_l0 = encoder_left();
+			ring_r0 = encoder_right();
 			ring_turn_ms = RING_ENTER_MS;
 			ring_turn_dir = RING_SIDE;
 			return;
+		}
+
+		if (ring_state == 1 && RING_LAP_COUNTS > 0) {
+			int dl = encoder_left() - ring_l0;
+			int dr = encoder_right() - ring_r0;
+			int dist = (dl < 0 ? -dl : dl) + (dr < 0 ? -dr : dr);
+			if (dist >= RING_LAP_COUNTS) {
+				ring_state = 0;
+				ring_cool = RING_COOLDOWN_MS;
+				ring_turn_ms = RING_EXIT_MS;
+				ring_turn_dir = RING_SIDE;
+				return;
+			}
 		}
 
 		if (ring_state == 1 && ring_ms >= RING_MIN_LAP_MS) {

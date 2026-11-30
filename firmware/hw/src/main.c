@@ -18,6 +18,7 @@
 #include "track.h"
 #include "follow.h"
 #include "usart.h"
+#include "encoder.h"
 
 int main(void) {
 	uint32_t now;
@@ -36,10 +37,12 @@ int main(void) {
 	oled_init();    /* 软件 I2C + SSD1306 */
 	motor_init();   /* TB6612 + TIM1 PWM */
 	track_init();   /* 五路灰度 */
+	encoder_init(); /* 左右轮编码器 */
 	menu_init();
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {
+		encoder_update();   /* 每圈都读，越勤越准 */
 		now = millis();
 
 		/* 每 5ms 扫一次键（两键：NEXT / CONFIRM，长按 CONFIRM = 返回） */
