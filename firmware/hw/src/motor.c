@@ -16,14 +16,20 @@
 
 #define MOTOR_DEADBAND  40      /* 低于这个占空比电机不转，防止嗡嗡响 */
 
+/*
+ * 2026-11-30 实测：按 TB6612 常规接法，车往后跑 → 说明方向脚实际接反了。
+ * 这里把 IN1/IN2 对调（左：IN1=PB15 / IN2=PB14，右：IN1=PB12 / IN2=PB13），
+ * 这样 motor_set(正数, 正数) 就是前进，接线一根不用动。
+ * 如果以后换车，只需要改这两个函数里的引脚。
+ */
 static void left_dir(int in1, int in2) {
-	if (in1) GPIOB->BSRR = (1U << 14); else GPIOB->BRR = (1U << 14);
-	if (in2) GPIOB->BSRR = (1U << 15); else GPIOB->BRR = (1U << 15);
+	if (in1) GPIOB->BSRR = (1U << 15); else GPIOB->BRR = (1U << 15);
+	if (in2) GPIOB->BSRR = (1U << 14); else GPIOB->BRR = (1U << 14);
 }
 
 static void right_dir(int in1, int in2) {
-	if (in1) GPIOB->BSRR = (1U << 13); else GPIOB->BRR = (1U << 13);
-	if (in2) GPIOB->BSRR = (1U << 12); else GPIOB->BRR = (1U << 12);
+	if (in1) GPIOB->BSRR = (1U << 12); else GPIOB->BRR = (1U << 12);
+	if (in2) GPIOB->BSRR = (1U << 13); else GPIOB->BRR = (1U << 13);
 }
 
 void motor_init(void) {
