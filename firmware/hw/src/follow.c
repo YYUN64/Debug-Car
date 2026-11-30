@@ -32,6 +32,10 @@
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
 
+#define JUNCTION_BIAS         1       /* 全黑（路口/挂接点）时的偏向：1=偏右, -1=偏左, 0=直行 */
+#define JUNCTION_BIAS_PWM   200       /* 偏转时外侧轮 */
+#define JUNCTION_BIAS_INNER  90       /* 偏转时内侧轮 */
+
 #define RING_ENABLE           0       /* 1 = 开环岛强制拐（日志显示会误触发，先关） */
 #define RING_SIDE             1       /* 分岔往哪边拐：1 = 右，-1 = 左；拐错方向就改这个 */
 #define RING_TURN_MS          350     /* 强制拐弯持续多久 */
@@ -186,8 +190,19 @@ void follow_tick(int ms) {
 	if (track_count() >= 4) {
 		last_left = 0;
 		last_right = 0;
-		motor_set(150, 150);
-		dbg_line(4, pos, 150, 150);
+
+		if (JUNCTION_BIAS > 0) {
+			motor_set(JUNCTION_BIAS_PWM, JUNCTION_BIAS_INNER);
+			dbg_line(4, pos, JUNCTION_BIAS_PWM, JUNCTION_BIAS_INNER);
+		}
+		else if (JUNCTION_BIAS < 0) {
+			motor_set(JUNCTION_BIAS_INNER, JUNCTION_BIAS_PWM);
+			dbg_line(4, pos, JUNCTION_BIAS_INNER, JUNCTION_BIAS_PWM);
+		}
+		else {
+			motor_set(150, 150);
+			dbg_line(4, pos, 150, 150);
+		}
 		return;
 	}
 
