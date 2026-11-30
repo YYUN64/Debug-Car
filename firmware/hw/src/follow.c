@@ -17,19 +17,22 @@
 #include "motor.h"
 #include "track.h"
 
-#define TRACK_BASE_SPEED      120     /* 直道基础速度（PWM 满量程 999） */
-#define TRACK_MIN_SPEED        90     /* 满舵时的基础速度 */
+#define TRACK_BASE_SPEED      200     /* 直道基础速度（PWM 满量程 999） */
+#define TRACK_MIN_SPEED       130     /* 满舵时的基础速度 */
 #define TRACK_KP              5       /* 位置项 */
 #define TRACK_KD              2       /* 微分项，抑制左右摆 */
 #define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
-#define TRACK_SPEED_MAX       300     /* 单轮上限 */
-#define TRACK_SLEW_STEP       30      /* 每 5ms 最多变化 40 */
+#define TRACK_SPEED_MAX       380     /* 单轮上限 */
+#define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
-#define TRACK_PIVOT_OUTER     280     /* 原地转：外轮 */
-#define TRACK_PIVOT_INNER     160     /* 原地转：内轮反转的力度 */
+#define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
+#define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
+
+#define RING_SIDE             1       /* 分岔往哪边拐：1 = 右，-1 = 左；拐错方向就改这个 */
+#define RING_TURN_MS          350     /* 强制拐弯持续多久 */
 
 #define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 300ms */
 #define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
@@ -40,7 +43,8 @@ static int lost_ms = 0;
 static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
-static int turn_dir = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
+static int turn_dir = 0;
+static int ring_ms = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
 
 static int slew(int now, int target, int step) {
 	if (target > now + step) return now + step;
@@ -68,6 +72,7 @@ void follow_start(void) {
 	last_right = 0;
 	pivoting = 0;
 	turn_dir = 0;
+	ring_ms = 0;
 	motor_stop();
 }
 
@@ -128,13 +133,30 @@ void follow_tick(int ms) {
 
 	lost_ms = 0;
 
+	/* ---------- 分岔（环岛 / 六边形入口）：强制往一侧拐 ----------
+	 * 特征：中间那路没压线，但最左或最右压到了（两股线分开）。
+	 * 这时位置会算回 0，车会直着冲过去，所以这里强行拐一段时间。 */
+	if (ring_ms > 0) {
+		ring_ms -= ms;
+		last_left = 0;
+		last_right = 0;
+		if (RING_SIDE > 0) motor_set(320, 80);
+		else               motor_set(80, 320);
+		return;
+	}
+
+	if ((track_mask() & 4) == 0 && ((track_mask() & 1) || (track_mask() & 16))) {
+		ring_ms = RING_TURN_MS;
+		return;
+	}
+
 	/* ---------- 全黑：十字路口 或 直角拐角 ----------
 	 * 5 路全黑时算不出方向，先直着慢慢过去（十字要直行），
 	 * 不要在这里把 turn_dir 清掉，否则出了黑块就不知道往哪转。 */
 	if (track_count() >= 4) {
 		last_left = 0;
 		last_right = 0;
-		motor_set(110, 110);
+		motor_set(150, 150);
 		return;
 	}
 
