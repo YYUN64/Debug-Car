@@ -85,6 +85,17 @@ typedef struct
     volatile uint32_t DMAR;
 } TIM_TypeDef;
 
+typedef struct
+{
+    volatile uint32_t SR;
+    volatile uint32_t DR;
+    volatile uint32_t BRR;
+    volatile uint32_t CR1;
+    volatile uint32_t CR2;
+    volatile uint32_t CR3;
+    volatile uint32_t GTPR;
+} USART_TypeDef;
+
 /* ---------------- 外设基地址 ---------------- */
 
 #define RCC      ((RCC_TypeDef *)      0x40021000UL)
@@ -95,6 +106,7 @@ typedef struct
 #define I2C2     ((I2C_TypeDef *)      0x40005800UL)   /* 备用：现在用软件 I2C（PB11=SCL / PB10=SDA） */
 #define SYSTICK  ((SysTick_TypeDef *)  0xE000E010UL)
 #define TIM1     ((TIM_TypeDef *)      0x40012C00UL)
+#define USART1   ((USART_TypeDef *)    0x40013800UL)
 
 /* ---------------- 寄存器位 ---------------- */
 
@@ -103,6 +115,7 @@ typedef struct
 #define RCC_APB2ENR_IOPBEN      (1UL << 3)
 #define RCC_APB2ENR_IOPCEN      (1UL << 4)
 #define RCC_APB2ENR_TIM1EN      (1UL << 11)
+#define RCC_APB2ENR_USART1EN    (1UL << 14)
 #define RCC_APB1ENR_I2C1EN      (1UL << 21)
 #define RCC_APB1ENR_I2C2EN      (1UL << 22)
 
@@ -131,6 +144,12 @@ typedef struct
 #define TIM_CCER_CC1E           (1UL << 0)
 #define TIM_CCER_CC4E           (1UL << 12)
 #define TIM_BDTR_MOE            (1UL << 15)
+
+/* USART1（调试串口，PA9=TX / PA10=RX） */
+#define USART_SR_TXE            (1UL << 7)
+#define USART_CR1_RE            (1UL << 2)
+#define USART_CR1_TE            (1UL << 3)
+#define USART_CR1_UE            (1UL << 13)
 
 /* 板载 LED：PC13，低电平点亮 */
 #define LED_PIN                 13U

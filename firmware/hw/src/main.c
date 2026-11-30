@@ -17,6 +17,7 @@
 #include "motor.h"
 #include "track.h"
 #include "follow.h"
+#include "usart.h"
 
 int main(void) {
 	uint32_t now;
@@ -29,6 +30,8 @@ int main(void) {
 	int led2_now = -1;
 
 	hw_init();      /* 时钟 / 引脚 / SysTick 1ms */
+	uart_init();    /* 调试串口 115200（PA9=TX） */
+	uart_puts("boot\r\n");
 	oled_init();    /* 软件 I2C + SSD1306 */
 	motor_init();   /* TB6612 + TIM1 PWM */
 	track_init();   /* 五路灰度 */

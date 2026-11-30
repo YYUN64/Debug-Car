@@ -16,6 +16,7 @@
 #include "follow.h"
 #include "motor.h"
 #include "track.h"
+#include "usart.h"
 
 #define TRACK_BASE_SPEED      200     /* 直道基础速度（PWM 满量程 999） */
 #define TRACK_MIN_SPEED       130     /* 满舵时的基础速度 */
@@ -44,7 +45,8 @@ static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
 static int turn_dir = 0;
-static int ring_ms = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
+static int ring_ms = 0;
+static int dbg_ms = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
 
 static int slew(int now, int target, int step) {
 	if (target > now + step) return now + step;
@@ -64,6 +66,28 @@ static void pivot(int dir) {
 	last_right = 0;
 }
 
+/* 每 50ms 打一行：mask,pos,st,l,r
+ *   st: 0=正常 1=原地转 2=环岛强制拐 3=丢线 4=全黑直行 */
+static void dbg_line(int st, int pos, int l, int r) {
+	dbg_ms += 5;
+	if (dbg_ms < 50) {
+		return;
+	}
+	dbg_ms = 0;
+
+	uart_put_int(track_mask());
+	uart_putc(',');
+	uart_put_int(pos);
+	uart_putc(',');
+	uart_put_int(st);
+	uart_putc(',');
+	uart_put_int(l);
+	uart_putc(',');
+	uart_put_int(r);
+	uart_putc('\r');
+	uart_putc('\n');
+}
+
 void follow_start(void) {
 	running = 1;
 	last_pos = 0;
@@ -73,6 +97,8 @@ void follow_start(void) {
 	pivoting = 0;
 	turn_dir = 0;
 	ring_ms = 0;
+	dbg_ms = 0;
+	uart_puts("mask,pos,st,l,r\r\n");
 	motor_stop();
 }
 
@@ -128,6 +154,7 @@ void follow_tick(int ms) {
 			last_left = 0;
 			last_right = 0;
 		}
+		dbg_line(3, pos, -1, -1);
 		return;
 	}
 
@@ -142,11 +169,13 @@ void follow_tick(int ms) {
 		last_right = 0;
 		if (RING_SIDE > 0) motor_set(320, 80);
 		else               motor_set(80, 320);
+		dbg_line(2, -1, 0, 0);
 		return;
 	}
 
 	if ((track_mask() & 4) == 0 && ((track_mask() & 1) || (track_mask() & 16))) {
 		ring_ms = RING_TURN_MS;
+		dbg_line(2, -1, 0, 0);
 		return;
 	}
 
@@ -157,6 +186,7 @@ void follow_tick(int ms) {
 		last_left = 0;
 		last_right = 0;
 		motor_set(150, 150);
+		dbg_line(4, pos, 150, 150);
 		return;
 	}
 
@@ -173,6 +203,7 @@ void follow_tick(int ms) {
 		if (pos >= 0) pivot(1);
 		else          pivot(-1);
 		last_pos = pos;
+		dbg_line(1, pos, 0, 0);
 		return;
 	}
 
@@ -208,4 +239,5 @@ void follow_tick(int ms) {
 	last_right = right;
 
 	motor_set(left, right);
+	dbg_line(0, pos, left, right);
 }
