@@ -26,13 +26,13 @@
 #define TRACK_SPEED_MAX       400     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
-#define TRACK_PIVOT_ENTER     30      /* |pos| 到这里进入原地转 */
+#define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
 #define TRACK_PIVOT_OUTER     340     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     200     /* 原地转：内轮反转的力度 */
 
-#define TRACK_LOST_SEARCH_MS  300     /* 丢线后最多找 300ms */
-#define TRACK_LOST_STOP_MS    300     /* 超过就停车 */
+#define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 300ms */
+#define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
 
 static int running = 0;
 static int last_pos = 0;
@@ -40,6 +40,7 @@ static int lost_ms = 0;
 static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
+static int turn_dir = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
 
 static int slew(int now, int target, int step) {
 	if (target > now + step) return now + step;
@@ -66,6 +67,7 @@ void follow_start(void) {
 	last_left = 0;
 	last_right = 0;
 	pivoting = 0;
+	turn_dir = 0;
 	motor_stop();
 }
 
@@ -101,19 +103,44 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		if (last_pos > 5) {
-			pivot(1);
-		}
-		else if (last_pos < -5) {
-			pivot(-1);
+		/* 找线分两段：
+		 *   0~250ms  按最后方向原地转（线在旁边时能扫到）；
+		 *   250~500ms 直线倒车（冲过头时线在后面）；
+		 *   之后停车。 */
+		if (lost_ms < 250) {
+			if (turn_dir > 0) {
+				pivot(1);
+			}
+			else if (turn_dir < 0) {
+				pivot(-1);
+			}
+			else {
+				motor_stop();
+			}
 		}
 		else {
-			motor_stop();
+			motor_set(-220, -220);
+			last_left = 0;
+			last_right = 0;
 		}
 		return;
 	}
 
 	lost_ms = 0;
+
+	/* ---------- 全黑：十字路口 或 直角拐角 ----------
+	 * 5 路全黑时算不出方向，先直着慢慢过去（十字要直行），
+	 * 不要在这里把 turn_dir 清掉，否则出了黑块就不知道往哪转。 */
+	if (track_count() >= 4) {
+		last_left = 0;
+		last_right = 0;
+		motor_set(160, 160);
+		return;
+	}
+
+	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记，避免中线抖动） */
+	if (pos >= 15)  turn_dir = 1;
+	if (pos <= -15) turn_dir = -1;
 
 	/* ---------- 直角：只剩最外侧压线 → 原地转 ---------- */
 	if (pos >= TRACK_PIVOT_ENTER)  pivoting = 1;
