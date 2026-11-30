@@ -57,8 +57,8 @@ int main(void) {
 			last_follow = now;
 		}
 
-		/* 跑起来时每 100ms 刷一次屏幕（传感器条要跟着变） */
-		if (follow_running() == 1 && now - last_run_draw >= 100) {
+		/* 跑起来时每 1s 刷一次屏幕（4a 要求 1s 内更新；整屏 150ms 会占掉控制时间，别太频繁）（传感器条要跟着变） */
+		if (follow_running() == 1 && now - last_run_draw >= 1000) {
 			last_run_draw = now;
 			menu_mark_dirty();
 		}
