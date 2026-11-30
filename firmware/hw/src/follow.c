@@ -20,10 +20,10 @@
 
 #define TRACK_BASE_SPEED      200     /* 直道基础速度（PWM 满量程 999） */
 #define TRACK_MIN_SPEED       130     /* 满舵时的基础速度 */
-#define TRACK_KP              5       /* 位置项 */
+#define TRACK_KP              8       /* 位置项 */
 #define TRACK_KD              2       /* 微分项，抑制左右摆 */
 #define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
-#define TRACK_STEER_MAX       200     /* 差速上限 */
+#define TRACK_STEER_MAX       260     /* 差速上限 */
 #define TRACK_SPEED_MAX       380     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
@@ -32,6 +32,7 @@
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
 
+#define RING_ENABLE           0       /* 1 = 开环岛强制拐（日志显示会误触发，先关） */
 #define RING_SIDE             1       /* 分岔往哪边拐：1 = 右，-1 = 左；拐错方向就改这个 */
 #define RING_TURN_MS          350     /* 强制拐弯持续多久 */
 
@@ -173,7 +174,7 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	if ((track_mask() & 4) == 0 && ((track_mask() & 1) || (track_mask() & 16))) {
+	if (RING_ENABLE == 1 && (track_mask() & 1) && (track_mask() & 16)) {
 		ring_ms = RING_TURN_MS;
 		dbg_line(2, -1, 0, 0);
 		return;
