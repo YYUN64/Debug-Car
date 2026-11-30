@@ -17,19 +17,19 @@
 #include "motor.h"
 #include "track.h"
 
-#define TRACK_BASE_SPEED      180     /* 直道基础速度（PWM 满量程 999） */
-#define TRACK_MIN_SPEED       120     /* 满舵时的基础速度 */
+#define TRACK_BASE_SPEED      120     /* 直道基础速度（PWM 满量程 999） */
+#define TRACK_MIN_SPEED        90     /* 满舵时的基础速度 */
 #define TRACK_KP              5       /* 位置项 */
 #define TRACK_KD              2       /* 微分项，抑制左右摆 */
 #define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
-#define TRACK_SPEED_MAX       400     /* 单轮上限 */
-#define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
+#define TRACK_SPEED_MAX       300     /* 单轮上限 */
+#define TRACK_SLEW_STEP       30      /* 每 5ms 最多变化 40 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
-#define TRACK_PIVOT_OUTER     340     /* 原地转：外轮 */
-#define TRACK_PIVOT_INNER     200     /* 原地转：内轮反转的力度 */
+#define TRACK_PIVOT_OUTER     280     /* 原地转：外轮 */
+#define TRACK_PIVOT_INNER     160     /* 原地转：内轮反转的力度 */
 
 #define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 300ms */
 #define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
@@ -134,7 +134,7 @@ void follow_tick(int ms) {
 	if (track_count() >= 4) {
 		last_left = 0;
 		last_right = 0;
-		motor_set(160, 160);
+		motor_set(110, 110);
 		return;
 	}
 
