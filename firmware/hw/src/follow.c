@@ -196,7 +196,7 @@ void follow_tick(int ms) {
 			else                   motor_stop();
 		}
 		else {
-			motor_set(-220, -220);        /* 倒车找线 */
+			motor_set(-150, -150);        /* 倒车找线（慢一点，别看着像倒着跑） */
 			last_left = 0;
 			last_right = 0;
 		}
@@ -221,7 +221,7 @@ void follow_tick(int ms) {
 			ring_state = 0;                       /* 出环 */
 			ring_cool = RING_COOLDOWN_MS;
 			ring_turn_ms = RING_EXIT_MS;
-			ring_turn_dir = -RING_SIDE;
+			ring_turn_dir = RING_SIDE;   /* 进出同侧：六边形挂在主路一侧，绕回来还得往同一侧拐 */
 			return;
 		}
 
