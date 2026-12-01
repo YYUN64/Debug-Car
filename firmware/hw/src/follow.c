@@ -9,13 +9,14 @@
 enum State { TRACK, TURN, CROSS, LOST, STOP };
 enum TurnKind { CORNER, RING_ENTER, RING_EXIT };
 
-#define TURN_MIN_MS       60
-#define TURN_MAX_MS      450
+#define TURN_MIN_MS       40
+#define TURN_MAX_MS      350
 #define EXIT_MAX_MS      500
 #define CROSS_MAX_MS     250
 #define WIDE_PROBE_MS     30
 #define GAP_MAX_MS       900
 #define SEARCH_MS        250
+#define TRIM_PCT          4    /* 实测左轮慢 2~5%，正转时补上 */
 #define RING_LAP_COUNTS 23000  /* 暂定一圈计数，需用实车日志标定 */
 #define RING_MAX_MS     30000  /* 环内总时限：车速慢时一圈要 20s+，8s 会在半路强行出环 */
 #define RING_COOLDOWN_MS 1500
@@ -34,6 +35,7 @@ static struct {
 	int ring_cooling;
 	uint32_t lap_start, lap_ms, entered, logged;
 	uint32_t ring_start, ring_left_at, wide_start;
+	uint32_t corner_cool;
 } f;
 
 static int clamp(int value, int low, int high) {
@@ -43,6 +45,7 @@ static int clamp(int value, int low, int high) {
 }
 
 static void enter(enum State state, uint32_t now) {
+	if (state == TRACK && f.kind == CORNER) f.corner_cool = now + 40;
 	f.state = state;
 	f.entered = now;
 	f.center_run = 0;
@@ -237,7 +240,7 @@ void follow_tick(int ms) {
 				}
 			}
 		}
-		if (wide) {
+		if (wide && now >= f.corner_cool) {
 			if (f.wide_run && now - f.wide_start < WIDE_PROBE_MS) {
 				left = right = 150;
 				break;
@@ -248,7 +251,7 @@ void follow_tick(int ms) {
 			else begin_lost(0, now);
 			break;
 		}
-		if (f.left_run == 3 || f.right_run == 3) {
+		if ((f.left_run == 3 || f.right_run == 3) && now >= f.corner_cool) {
 			begin_turn(CORNER, f.left_run == 3 ? -1 : 1, mask, now);
 			break;
 		}
@@ -318,18 +321,24 @@ void follow_tick(int ms) {
 
 output:
 	if (f.state == TURN) {
-		int outer = f.kind == CORNER ? 320 : 220;
-		int inner = f.kind == CORNER ? -180 : 80;
+		int outer = f.kind == CORNER ? 380 : 220;
+		int inner = f.kind == CORNER ? -220 : 80;
 		left = f.turn_dir > 0 ? outer : inner;
 		right = f.turn_dir > 0 ? inner : outer;
 	} else if (f.state == LOST) {
-		left = f.gap || f.search_dir > 0 ? 180 : -130;
-		right = f.gap || f.search_dir < 0 ? 180 : -130;
+		left = f.gap || f.search_dir > 0 ? 200 : 60;
+		right = f.gap || f.search_dir < 0 ? 200 : 60;
 	} else if (f.state == STOP) {
 		left = right = 0;
 	}
 	f.left = left;
 	f.right = right;
+	/* 左轮慢 4%：只在正常循迹、两轮都正转时补；自转/倒车不补（否则转不圆） */
+	if (f.state == TRACK && previous == TRACK && left > 0 && right >= 0) {
+		left = left + left * TRIM_PCT / 100;
+		if (left > 999) left = 999;
+	}
+
 	motor_set(left, right);
 	log_frame(now, previous, mask, pos, cnt);
 	if (f.state == STOP) {
