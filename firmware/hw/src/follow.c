@@ -269,7 +269,10 @@ void follow_tick(int ms) {
 			pivot(turn_dir);
 		}
 		else {
-			follow_stop();
+			/* 不自动停车：保持直行慢慢找（终点/断口之后线会再出现） */
+			last_left = 150;
+			last_right = 150;
+			motor_set(150, 150);
 		}
 
 		dbg_line(3, pos, -1, -1);
@@ -315,8 +318,9 @@ void follow_tick(int ms) {
 			}
 		}
 
-		if (cnt >= 4) {
-			/* 十字内部 / 刚进去：直行通过，不走别的判定 */
+		/* 正在通过十字（含进出过渡帧）：一律直行，禁止任何拐弯判定。
+		 * 十字边缘会出现 123 / 345 / 234 之类的残影，不屏蔽就会误自转。 */
+		if (cross_pass == 1 || cnt >= 4) {
 			last_left = 0;
 			last_right = 0;
 			motor_set(160, 160);
