@@ -24,6 +24,10 @@
 #define TRACK_SPEED_MAX       380     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
+#define ENC_ASSIST            1       /* 1 = 开启编码器阻尼，0 = 关闭 */
+#define ENC_K                 1       /* 编码器阻尼系数 */
+#define ENC_MAX               80      /* 编码器纠偏量上限 */
+
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
@@ -51,6 +55,12 @@ static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
 static int turn_dir = 0;
+
+#if ENC_ASSIST
+static int enc_valid = 0;
+static int enc_last_left = 0;
+static int enc_last_right = 0;
+#endif
 
 static int ring_state = 0;
 static int ring_turn_ms = 0;
@@ -150,6 +160,9 @@ static int ring_distance(void) {
 
 void follow_start(void) {
 	running = 1;
+#if ENC_ASSIST
+	enc_valid = 0;
+#endif
 	last_pos = 0;
 	lost_ms = 0;
 	centered_ms = 0;
@@ -198,6 +211,12 @@ void follow_tick(int ms) {
 	int speed;
 	int left;
 	int right;
+#if ENC_ASSIST
+	int enc_prev_valid = enc_valid;
+
+	/* 提前返回的分支不保留采样基准 */
+	enc_valid = 0;
+#endif
 
 	if (running == 0) {
 		return;
@@ -341,6 +360,28 @@ void follow_tick(int ms) {
 
 	steer = pos * TRACK_KP + (pos - last_pos) * TRACK_KD;
 	last_pos = pos;
+
+#if ENC_ASSIST
+	int enc_left = encoder_left();
+	int enc_right = encoder_right();
+	/* 用无符号减法处理回绕，右轮交换减数以统一前进方向 */
+	int dl = (int)((unsigned int)enc_left - (unsigned int)enc_last_left);
+	int dr = (int)((unsigned int)enc_last_right - (unsigned int)enc_right);
+
+	/* 首次只记基准，双轮清零或单周期计数突跳时跳过纠偏 */
+	if (enc_prev_valid && (enc_left != 0 || enc_right != 0) &&
+	    dl >= -1024 && dl <= 1024 && dr >= -1024 && dr <= 1024) {
+		/* 左轮更快时减小 steer，降低左轮相对速度 */
+		int assist = (dr - dl) * ENC_K;
+
+		if (assist > ENC_MAX)  assist = ENC_MAX;
+		if (assist < -ENC_MAX) assist = -ENC_MAX;
+		steer += assist;
+	}
+	enc_last_left = enc_left;
+	enc_last_right = enc_right;
+	enc_valid = 1;
+#endif
 
 	if (steer > TRACK_STEER_MAX)  steer = TRACK_STEER_MAX;
 	if (steer < -TRACK_STEER_MAX) steer = -TRACK_STEER_MAX;
