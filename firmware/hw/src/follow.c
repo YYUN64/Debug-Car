@@ -3,12 +3,7 @@
   * @file    follow.c
   * @brief   五路灰度循迹：正常差速 + 直角原地转 + 丢线找回 + 环岛（里程出环）
   *
-  * 基准版本：e582650（实测除六边形外全部稳定），本文件只在它上面加了两件事：
-  *   1) 环岛状态机：第一次遇到四岔口（cnt>=4）拐进去；进环后累计编码器里程，
-  *      走够 RING_LAP_COUNTS 就在下一个宽黑处拐出来；
-  *   2) 调试日志多 cnt / lc / rc / ring 四列，方便标定里程。
-  *
-  * 其余参数、直角逻辑、丢线逻辑与 e582650 完全一致。
+  * 丢线前稳定居中时尝试跨断口；弯中丢线时沿最后的转向找线。
   ******************************************************************************
   */
 
@@ -34,12 +29,9 @@
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
 
-#define RING_ENABLE           0       /* 0 = 不上环岛，遇到四岔口直行通过 */
-#define RING_SIDE             1       /* 分岔往哪边拐：1 = 右，-1 = 左；拐错方向就改这个 */
-#define RING_TURN_MS          350     /* 强制拐弯持续多久 */
-
-#define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 */
-#define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
+#define TRACK_GAP_CENTER_MS   50      /* 跨断口前至少连续居中这么久 */
+#define TRACK_GAP_FORWARD_MS  900     /* 120mm 断口的直行时限 */
+#define TRACK_LOST_SEARCH_MS  500     /* 弯中原地找线的时限 */
 
 /* ---------------- 环岛（六边形） ---------------- */
 #define RING_ENABLE           0       /* 0 = 不上环岛，遇到四岔口直行通过 */
@@ -54,6 +46,7 @@
 static int running = 0;
 static int last_pos = 0;
 static int lost_ms = 0;
+static int centered_ms = 0;
 static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
@@ -159,6 +152,7 @@ void follow_start(void) {
 	running = 1;
 	last_pos = 0;
 	lost_ms = 0;
+	centered_ms = 0;
 	last_left = 0;
 	last_right = 0;
 	pivoting = 0;
@@ -249,36 +243,21 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	/* ---------- 丢线：先直行跨断口，再找，最后倒车；不自动停 ---------- */
+	/* ---------- 丢线：根据丢线前的轨迹跨断口或转向找线 ---------- */
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if (lost_ms < 900) {
-			/* 断口 120mm：按现在的速度要 0.4~0.8 秒才能过去，给 900ms */
-			last_left = 0;
-			last_right = 0;
-			motor_set(200, 200);
+		if (centered_ms >= TRACK_GAP_CENTER_MS && lost_ms < TRACK_GAP_FORWARD_MS) {
+			last_left = TRACK_BASE_SPEED;
+			last_right = TRACK_BASE_SPEED;
+			motor_set(last_left, last_right);
 		}
-		else if (lost_ms < 1200) {
-			/* 还没找到：按最后方向原地转 */
-			if (turn_dir > 0) {
-				pivot(1);
-			}
-			else if (turn_dir < 0) {
-				pivot(-1);
-			}
-			else {
-				motor_stop();
-			}
-		}
-		else if (lost_ms < 1600) {
-			/* 冲过头了：倒一段 */
-			motor_set(-200, -200);
-			last_left = 0;
-			last_right = 0;
+		else if (centered_ms < TRACK_GAP_CENTER_MS &&
+		         turn_dir != 0 && lost_ms < TRACK_LOST_SEARCH_MS) {
+			pivot(turn_dir);
 		}
 		else {
-			lost_ms = 0;   /* 循环重来，不停车 */
+			follow_stop();
 		}
 
 		dbg_line(3, pos, -1, -1);
@@ -310,11 +289,23 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		/* 其它宽黑（环内顶点 / 十字）：直行通过 */
+		/* 其它宽黑：直角/锐角拐弯时会看到两股线同时压住。
+		 * 如果刚才线是偏一侧的（turn_dir），说明正在拐弯 → 继续往那边拐；
+		 * 只有真正“正对着十字”才直行。 */
 		last_left = 0;
 		last_right = 0;
-		motor_set(160, 160);
-		dbg_line(4, pos, 160, 160);
+		if (turn_dir > 0) {
+			motor_set(220, 80);
+			dbg_line(4, pos, 220, 80);
+		}
+		else if (turn_dir < 0) {
+			motor_set(80, 220);
+			dbg_line(4, pos, 80, 220);
+		}
+		else {
+			motor_set(160, 160);
+			dbg_line(4, pos, 160, 160);
+		}
 		return;
 	}
 
@@ -326,6 +317,14 @@ void follow_tick(int ms) {
 	if (pos >= TRACK_PIVOT_ENTER)  pivoting = 1;
 	if (pos <= -TRACK_PIVOT_ENTER) pivoting = 1;
 	if (pos > -TRACK_PIVOT_EXIT && pos < TRACK_PIVOT_EXIT) pivoting = 0;
+
+	if (!pivoting && cnt <= 2 && pos > -TRACK_DEADBAND && pos < TRACK_DEADBAND) {
+		if (centered_ms < TRACK_GAP_CENTER_MS) centered_ms += ms;
+		if (centered_ms >= TRACK_GAP_CENTER_MS) turn_dir = 0;
+	}
+	else {
+		centered_ms = 0;
+	}
 
 	if (pivoting) {
 		if (pos >= 0) pivot(1);
