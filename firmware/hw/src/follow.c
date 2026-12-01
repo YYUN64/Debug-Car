@@ -253,13 +253,13 @@ void follow_tick(int ms) {
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if (lost_ms < 500) {
-			/* 断路/缝隙：保持方向直着冲过去，线在对面 */
+		if (lost_ms < 900) {
+			/* 断口 120mm：按现在的速度要 0.4~0.8 秒才能过去，给 900ms */
 			last_left = 0;
 			last_right = 0;
-			motor_set(180, 180);
+			motor_set(200, 200);
 		}
-		else if (lost_ms < 800) {
+		else if (lost_ms < 1200) {
 			/* 还没找到：按最后方向原地转 */
 			if (turn_dir > 0) {
 				pivot(1);
@@ -271,7 +271,7 @@ void follow_tick(int ms) {
 				motor_stop();
 			}
 		}
-		else if (lost_ms < 1200) {
+		else if (lost_ms < 1600) {
 			/* 冲过头了：倒一段 */
 			motor_set(-200, -200);
 			last_left = 0;
