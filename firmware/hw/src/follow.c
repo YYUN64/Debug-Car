@@ -24,7 +24,7 @@
 #define TRACK_SPEED_MAX       380     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
-#define ENC_ASSIST            1       /* 1 = 开启编码器阻尼，0 = 关闭 */
+#define ENC_ASSIST            0       /* 1 = 开启编码器阻尼，0 = 关闭 */
 #define ENC_K                 1       /* 编码器阻尼系数 */
 #define ENC_MAX               80      /* 编码器纠偏量上限 */
 
@@ -308,22 +308,31 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		/* 其它宽黑：直角/锐角拐弯时会看到两股线同时压住。
-		 * 如果刚才线是偏一侧的（turn_dir），说明正在拐弯 → 继续往那边拐；
-		 * 只有真正“正对着十字”才直行。 */
+		/* 其它宽黑：按【最外侧两路】判断是拐弯还是十字。
+		 *   ｜ 最左黑、最右白 → 线往左走 → 左拐
+		 *   ｜ 最右黑、最左白 → 线往右走 → 右拐
+		 *   ｜ 两边都黑       → 正对着十字 → 直行
+		 *   ｜ 两边都白       → 中线附近，直行
+		 */
 		last_left = 0;
 		last_right = 0;
-		if (turn_dir > 0) {
-			motor_set(220, 80);
-			dbg_line(4, pos, 220, 80);
-		}
-		else if (turn_dir < 0) {
-			motor_set(80, 220);
-			dbg_line(4, pos, 80, 220);
-		}
-		else {
-			motor_set(160, 160);
-			dbg_line(4, pos, 160, 160);
+		{
+			int m = track_mask();
+			int lb = m & 1;      /* 最左 */
+			int rb = m & 16;     /* 最右 */
+
+			if (lb != 0 && rb == 0) {
+				motor_set(80, 220);          /* 左拐 */
+				dbg_line(4, pos, 80, 220);
+			}
+			else if (rb != 0 && lb == 0) {
+				motor_set(220, 80);          /* 右拐 */
+				dbg_line(4, pos, 220, 80);
+			}
+			else {
+				motor_set(160, 160);         /* 十字 / 中线：直行 */
+				dbg_line(4, pos, 160, 160);
+			}
 		}
 		return;
 	}
