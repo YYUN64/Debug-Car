@@ -127,6 +127,8 @@ static void dbg_line(int st, int pos, int l, int r) {
 	uart_put_int(encoder_right());
 	uart_putc(',');
 	uart_put_int(ring_state);
+	uart_putc(',');
+	uart_put_int(cross_count);
 	uart_putc('\r');
 	uart_putc('\n');
 }
@@ -185,7 +187,7 @@ void follow_start(void) {
 	lap_start = millis();
 	buzzer_init();
 	beep(120);                 /* 发车提示 */
-	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring\r\n");
+	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring,x\r\n");
 	motor_stop();
 }
 
@@ -297,8 +299,9 @@ void follow_tick(int ms) {
 		int s4 = m & 8;
 		int s5 = m & 16;
 
-		/* --- 十字：连续 3 帧全黑才确认（15ms 去抖） --- */
-		if (cnt >= 5) {
+		/* --- 十字候选：全黑 / 4 路黑 / 对称的 234。
+		 * 实车测下来 5 路全黑不一定出现，用“对称宽黑”兜底，否则会被当成拐弯。 --- */
+		if (cnt >= 4 || (s2 && s3 && s4)) {
 			cross_run++;
 		}
 		else {
@@ -320,7 +323,7 @@ void follow_tick(int ms) {
 
 		/* 正在通过十字（含进出过渡帧）：一律直行，禁止任何拐弯判定。
 		 * 十字边缘会出现 123 / 345 / 234 之类的残影，不屏蔽就会误自转。 */
-		if (cross_pass == 1 || cnt >= 4) {
+		if (cross_pass == 1 || cnt >= 4 || (s2 && s3 && s4)) {
 			last_left = 0;
 			last_right = 0;
 			motor_set(160, 160);
