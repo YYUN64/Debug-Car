@@ -27,7 +27,7 @@
 #define YAW_DEG(deg) ((deg) * ENC_DIFF_PER_100_DEG / 100)
 
 /* 需实车标定：PWM 为本车 TIM1 的 0~999 尺度。 */
-#define TRACK_BASE_PWM          140
+#define TRACK_BASE_PWM          150
 #define TRACK_MIN_PWM            60
 #define TRACK_MAX_PWM           290
 #define TRACK_LEFT_TRIM_PCT       4
@@ -66,6 +66,8 @@
 typedef enum {
 	LINE, FORCE, GAP_FIRST, GAP_OTHER, GAP_ALIGN, GAP_CROSS
 } FollowPhase;
+
+static uint32_t straight_until = 0;   /* 摆完直走到什么时候 */
 
 static struct {
 	int running, finished, crosses, cross_locked;
@@ -116,6 +118,12 @@ static void enter(FollowPhase phase, uint32_t now) {
 	run.pid_ready = 0;
 	run.integral = 0;
 }
+
+static void resume_straight(uint32_t now) {
+	straight_until = now + 700;   /* 摆完直走 700ms，不再回头找 */
+	enter(LINE, now);
+}
+
 
 static void sample_encoder(int approach) {
 	uint32_t left = (uint32_t)encoder_left();
@@ -368,7 +376,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 	}
 	if (run.phase == FORCE) {
 		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= FORCE_MAX_MS)
-			enter(LINE, now);   /* 强纠偏到限也继续循迹，不停车 */
+			resume_straight(now);   /* 强纠偏到限：摆完直接直走 */
 		else if (centered) drive(TRACK_MIN_PWM, TRACK_MIN_PWM);
 		else turn(run.direction, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
 		return;
@@ -469,6 +477,13 @@ void follow_tick(int ms) {
 	run.was_white = !bits;
 
 	if (on_main_line() && cross_step(now, wide, narrow)) return;
+
+	/* 摆完的直走窗口：两轮同速，先把车带离干扰区 */
+	if (straight_until != 0 && now < straight_until) {
+		drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+		return;
+	}
+	straight_until = 0;
 #if PORT_RING
 	if (route_step(now, bits, centered)) return;
 #endif
