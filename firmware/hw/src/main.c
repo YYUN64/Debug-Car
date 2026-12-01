@@ -77,6 +77,12 @@ int main(void) {
 			last_follow = now;
 		}
 
+		/* 没在跑的时候每秒打一个心跳，方便确认串口通不通 */
+		if (follow_running() == 0 && now - last_hb >= 1000) {
+			last_hb = now;
+			uart_puts("hb\r\n");
+		}
+
 		/* 跑起来时每 1s 刷一次屏幕（4a 要求 1s 内更新；整屏 150ms 会占掉控制时间，别太频繁）（传感器条要跟着变） */
 		if (follow_running() == 1 && now - last_run_draw >= 1000) {
 			last_run_draw = now;

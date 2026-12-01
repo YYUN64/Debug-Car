@@ -39,6 +39,10 @@
 > 灰度 `PA4/PA5/PA12/PB0/PB1`（数字量，黑线为高）；编码器 `PA6/PA7`、`PB7/PB6`；
 > 超声波 `PA9/PA10`；蜂鸣器 `PA3`（低电平响）；蓝牙 `PB10/PB11`（USART3，9600）。
 
+> **调试串口**：USART1 `PA9=TX`，115200 8N1。朋友车上 PA9/PA10 是超声波，
+> 用串口看日志前先把超声波两根线拔掉。没跑车时每秒打一行 `hb`，
+> 跑起来后每 50ms 打一行 `mask,pos,st,l,r`（`st`: 0正常 1原地转 2环岛 3丢线 4全黑）。
+>
 > 供电只选一种：ST-Link 的 3.3V 或板子的 USB，不要同时接。
 > **烧他的板子之前先 `st-flash read` 备份他原来的固件**。
 
@@ -99,7 +103,11 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 | `src/hw.c` / `hw.h` | 时钟、SysTick 时基、延时、两颗 LED（PA5 / PB9）、四键扫描（**本人写**） |
 | `src/main.c` | 板端主循环：5 ms 扫键 → `menu_key` → 喂真实 dt → 脏了才重画（AI 写的接线层） |
 | `src/stub.c` | 给 `action.c` 的 `printf` / `time` 提供空实现，板端没有 libc（AI 写的接线层） |
-| `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新 |
+| `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新；巡线屏底部画 5 路传感器条 |
+| `src/motor.c` / `motor.h` | TB6612 方向脚（PB12~PB15）+ TIM1 PWM（PA8/PA11，1 kHz） |
+| `src/track.c` / `track.h` | 5 路灰度读取、位置计算（-40~40，99=丢线） |
+| `src/follow.c` | 循迹控制：PD + 转弯降速 + 斜率限制 + 直角原地转 + 丢线找回 |
+| `src/usart.c` / `usart.h` | 调试串口 USART1（PA9=TX），115200，每 50ms 输出 CSV |
 | `src/oled.c` / `oled.h` | 软件 I2C（PB11 / PB10）+ SSD1306 初始化、整屏按页刷新 |
 | `src/gfx.c` / `gfx.h` | 1 KB 显存 + 5x7 ASCII 文字（`gfx_text()` 等） |
 | `src/gfx_zh.c` + `font12.c` / `font12.h` | 12px 中文点阵，接口与 `gfx.c` 完全相同，编译时二选一 |
