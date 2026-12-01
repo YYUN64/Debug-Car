@@ -26,11 +26,11 @@
 #define TRACK_CURVE_POS       30      /* 急弯辅助的最小偏移（单侧内探头的位置）；调小会更早介入 */
 #define TRACK_CURVE_BRAKE_STEP 200    /* 急弯内轮每帧最多下降的 PWM；调大可更快收住内轮 */
 
-#define ENC_ASSIST            1       /* 1 = 开启编码器阻尼，0 = 关闭 */
+#define ENC_ASSIST            0       /* 每拍计数差太小（~0.2），这个阻尼实际无效，先关 */
 #define ENC_K                 1       /* 编码器阻尼系数 */
 #define ENC_MAX               80      /* 编码器纠偏量上限 */
 
-#define TRACK_TRIM_PCT        4       /* 左轮比右轮慢约 4%，输出上直接补 */
+#define TRACK_TRIM_PCT       10       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
