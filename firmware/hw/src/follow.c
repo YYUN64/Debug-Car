@@ -259,19 +259,17 @@ void follow_tick(int ms) {
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if (centered_ms >= TRACK_GAP_CENTER_MS && lost_ms < TRACK_GAP_FORWARD_MS) {
-			last_left = TRACK_BASE_SPEED;
-			last_right = TRACK_BASE_SPEED;
+		if (lost_ms < TRACK_GAP_FORWARD_MS) {
+			/* 断口/空白：无条件先直行 900ms 跨过去 */
+			last_left = 180;
+			last_right = 180;
 			motor_set(last_left, last_right);
 		}
-		else if (centered_ms < TRACK_GAP_CENTER_MS &&
-		         turn_dir != 0 && lost_ms < TRACK_LOST_SEARCH_MS) {
-			pivot(turn_dir);
+		else if (turn_dir != 0 && lost_ms < TRACK_LOST_SEARCH_MS) {
+			pivot(turn_dir);       /* 还没找到线：按最后方向找 */
 		}
 		else {
-			last_left = 150;
-			last_right = 150;
-			motor_set(150, 150);   /* 不自动停：直行慢慢找线 */
+			lost_ms = 0;           /* 循环，继续直行找，永不停车 */
 		}
 
 		dbg_line(3, pos, -1, -1);
@@ -299,7 +297,7 @@ void follow_tick(int ms) {
 		/* --- 十字：最左、最右【同时】压线才算。
 		 *   十字的垂直线横跨整个阵列 → 1、5 都黑；
 		 *   六边形挂接点是两条腿分开 → 最外侧不会同时黑，留给转向规则处理。 --- */
-		if (s1 && s5) {
+		if (s1 && s5 && cnt >= 4) {
 			cross_run++;
 		}
 		else {
@@ -331,7 +329,7 @@ void follow_tick(int ms) {
 			}
 		}
 
-		if (cross_pass == 1 || (s1 && s5)) {
+		if (cross_pass == 1 || (s1 && s5 && cnt >= 4)) {
 			/* 十字内部 / 进出过渡：一律直行，禁止拐弯判定 */
 			last_left = 0;
 			last_right = 0;
@@ -344,7 +342,7 @@ void follow_tick(int ms) {
 		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
 		if (s3 && s4 && s5 && !s1) right_run++; else right_run = 0;
 
-		if (left_run >= 5) {
+		if (left_run >= 3) {
 			left_run = 0;
 			pivot_ms = 450;
 			pivot_dir = -1;
@@ -352,7 +350,7 @@ void follow_tick(int ms) {
 			dbg_line(1, pos, 0, 0);
 			return;
 		}
-		if (right_run >= 5) {
+		if (right_run >= 3) {
 			right_run = 0;
 			pivot_ms = 450;
 			pivot_dir = 1;
