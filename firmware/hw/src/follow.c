@@ -28,6 +28,8 @@
 #define ENC_K                 1       /* 编码器阻尼系数 */
 #define ENC_MAX               80      /* 编码器纠偏量上限 */
 
+#define TRACK_TRIM_PCT        4       /* 左轮比右轮慢约 4%，输出上直接补 */
+
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
@@ -265,11 +267,19 @@ void follow_tick(int ms) {
 			last_right = 180;
 			motor_set(last_left, last_right);
 		}
-		else if (turn_dir != 0 && lost_ms < TRACK_LOST_SEARCH_MS) {
-			pivot(turn_dir);       /* 还没找到线：按最后方向找 */
-		}
 		else {
-			lost_ms = 0;           /* 循环，继续直行找，永不停车 */
+			/* 扫线：左 300ms → 右 600ms → 回正 300ms，循环 */
+			int t = (lost_ms - TRACK_GAP_FORWARD_MS) % 1200;
+
+			if (t < 300) {
+				pivot(-1);
+			}
+			else if (t < 900) {
+				pivot(1);
+			}
+			else {
+				pivot(-1);
+			}
 		}
 
 		dbg_line(3, pos, -1, -1);
@@ -460,6 +470,12 @@ void follow_tick(int ms) {
 	if (left < 0)                left = 0;
 	if (right > TRACK_SPEED_MAX) right = TRACK_SPEED_MAX;
 	if (right < 0)               right = 0;
+
+	/* 左轮慢 4%：正转时补一点，让两轮实际转速接近 */
+	if (left > 0) {
+		left = left + left * TRACK_TRIM_PCT / 100;
+		if (left > TRACK_SPEED_MAX) left = TRACK_SPEED_MAX;
+	}
 
 	left  = slew(last_left, left, TRACK_SLEW_STEP);
 	right = slew(last_right, right, TRACK_SLEW_STEP);
