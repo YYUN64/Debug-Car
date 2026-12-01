@@ -24,10 +24,10 @@
 /* ---------------- 速度与转向 ---------------- */
 #define TRACK_BASE_SPEED      200
 #define TRACK_MIN_SPEED       130
-#define TRACK_KP              8
-#define TRACK_KD              2
+#define TRACK_KP              3
+#define TRACK_KD              1
 #define TRACK_DEADBAND        5
-#define TRACK_STEER_MAX       260
+#define TRACK_STEER_MAX       200
 #define TRACK_SPEED_MAX       380
 #define TRACK_SLEW_STEP       40
 
