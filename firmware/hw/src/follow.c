@@ -355,43 +355,18 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		/* --- 直角候选：123 或 345 连续 3 帧 --- */
-		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
-		if (s3 && s4 && s5 && !s1) right_run++; else right_run = 0;
-
-		if (left_run >= 3 && millis() >= pivot_cool) {
-			left_run = 0;
-			pivot_ms = 350;
-			pivot_dir = -1;
-			pivot(-1);
-			dbg_line(1, pos, 0, 0);
-			return;
-		}
-		if (right_run >= 3 && millis() >= pivot_cool) {
-			right_run = 0;
-			pivot_ms = 350;
-			pivot_dir = 1;
-			pivot(1);
-			dbg_line(1, pos, 0, 0);
-			return;
-		}
-
-		/* --- 1、5 同时黑：大拐弯 --- */
-		if (s1 && s5 && millis() >= pivot_cool) {
-			int dir = 0;
-			if (s2 && !s4)      dir = -1;
-			else if (s4 && !s2) dir = 1;
-			else if (turn_dir != 0) dir = turn_dir;
-
-			if (dir != 0) {
-				pivot_ms = 350;
-				pivot_dir = dir;
-				pivot(dir);
+		/* --- 1、5 同时黑（但不是十字）：给一次强差速，不自转 --- */
+		if (s1 && s5) {
+			if (s2 && !s4) {
+				motor_set(60, 300);
+			}
+			else if (s4 && !s2) {
+				motor_set(300, 60);
 			}
 			else {
-				motor_set(160, 160);   /* 没方向依据：先直探 */
+				motor_set(200, 200);
 			}
-			dbg_line(1, pos, 0, 0);
+			dbg_line(4, pos, 200, 200);
 			return;
 		}
 
