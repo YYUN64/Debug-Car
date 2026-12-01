@@ -32,8 +32,8 @@
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
-#define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
-#define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
+#define TRACK_PIVOT_OUTER     380     /* 原地转：外轮 */
+#define TRACK_PIVOT_INNER     220     /* 原地转：内轮反转的力度 */
 
 #define TRACK_GAP_CENTER_MS   50      /* 跨断口前至少连续居中这么久 */
 #define TRACK_GAP_FORWARD_MS  900     /* 120mm 断口的直行时限 */
@@ -82,6 +82,7 @@ static int left_run = 0;      /* 连续 123 帧数 */
 static int right_run = 0;     /* 连续 345 帧数 */
 static int pivot_ms = 0;      /* 定时自转剩余 */
 static int pivot_dir = 0;
+static uint32_t pivot_cool = 0;   /* 自转结束后这段时间内不许再转 */
 static int armed = 0;        /* 已经离开起终点，下次遇到十字才算到达 */
 static int clear_cnt = 0;
 static uint32_t lap_start = 0;
@@ -181,6 +182,7 @@ void follow_start(void) {
 	left_run = 0;
 	right_run = 0;
 	pivot_ms = 0;
+	pivot_cool = 0;
 	armed = 0;
 	clear_cnt = 0;
 	lap_ms = 0;
@@ -244,6 +246,9 @@ void follow_tick(int ms) {
 	/* ---------- 定时自转（直角用） ---------- */
 	if (pivot_ms > 0) {
 		pivot_ms -= ms;
+		if (pivot_ms <= 0) {
+			pivot_cool = millis() + 250;   /* 转完歇 250ms，只跑循迹，防止连转 */
+		}
 		pivot(pivot_dir);
 		dbg_line(1, pos, 0, 0);
 		return;
@@ -352,17 +357,17 @@ void follow_tick(int ms) {
 		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
 		if (s3 && s4 && s5 && !s1) right_run++; else right_run = 0;
 
-		if (left_run >= 3) {
+		if (left_run >= 3 && millis() >= pivot_cool) {
 			left_run = 0;
-			pivot_ms = 450;
+			pivot_ms = 350;
 			pivot_dir = -1;
 			pivot(-1);
 			dbg_line(1, pos, 0, 0);
 			return;
 		}
-		if (right_run >= 3) {
+		if (right_run >= 3 && millis() >= pivot_cool) {
 			right_run = 0;
-			pivot_ms = 450;
+			pivot_ms = 350;
 			pivot_dir = 1;
 			pivot(1);
 			dbg_line(1, pos, 0, 0);
@@ -370,14 +375,14 @@ void follow_tick(int ms) {
 		}
 
 		/* --- 1、5 同时黑：大拐弯 --- */
-		if (s1 && s5) {
+		if (s1 && s5 && millis() >= pivot_cool) {
 			int dir = 0;
 			if (s2 && !s4)      dir = -1;
 			else if (s4 && !s2) dir = 1;
 			else if (turn_dir != 0) dir = turn_dir;
 
 			if (dir != 0) {
-				pivot_ms = 450;
+				pivot_ms = 350;
 				pivot_dir = dir;
 				pivot(dir);
 			}
@@ -471,8 +476,8 @@ void follow_tick(int ms) {
 	if (right > TRACK_SPEED_MAX) right = TRACK_SPEED_MAX;
 	if (right < 0)               right = 0;
 
-	/* 左轮慢 4%：正转时补一点，让两轮实际转速接近 */
-	if (left > 0) {
+	/* 左轮慢 4%：只在两轮都正转时补（自转不补，否则转不圆） */
+	if (left > 0 && right > 0) {
 		left = left + left * TRACK_TRIM_PCT / 100;
 		if (left > TRACK_SPEED_MAX) left = TRACK_SPEED_MAX;
 	}
