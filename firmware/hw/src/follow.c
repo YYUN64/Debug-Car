@@ -32,10 +32,10 @@
 
 #define TRACK_TRIM_PCT       10
 
-#define TRACK_ARC_INNER       40      /* 强弧线：内轮仍向前，不停车 */
-#define TRACK_ARC_OUTER      420
-#define TRACK_ARC_MS         260      /* 一次强弧持续多久 */
-#define TRACK_ARC_COOL_MS    150      /* 两次强弧之间歇多久 */       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
+#define TRACK_ARC_INNER      110      /* 强弧线内轮：40 低于电机实际起转，等于没给 */
+#define TRACK_ARC_OUTER      340
+#define TRACK_ARC_MS         120      /* 单次上限 120ms，每 5ms 重判 */
+#define TRACK_ARC_COOL_MS     30      /* 退出后 30ms 内不再触发同类强弧 */       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
@@ -257,7 +257,19 @@ void follow_tick(int ms) {
 
 	/* ---------- 强弧线：内轮 40 外轮 420，边走边拐 ---------- */
 	if (arc_ms > 0) {
+		int am = track_mask();
+		int ac = 0;
+		int ai;
+		for (ai = 0; ai < 5; ai++) {
+			if (am & (1 << ai)) ac++;
+		}
+
 		arc_ms -= ms;
+
+		/* 重新见到中心线（连续 2 帧）或到时限 → 退出强弧 */
+		if (ac <= 2 && (am & 4)) {
+			arc_ms = 0;
+		}
 		if (arc_ms <= 0) arc_cool = millis() + TRACK_ARC_COOL_MS;
 		if (arc_dir < 0) motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
 		else             motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
