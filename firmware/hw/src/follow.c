@@ -15,13 +15,13 @@
 #include "hw.h"   /* millis / delay_ms */
 #include "regs.h" /* GPIOA */
 
-#define TRACK_BASE_SPEED      200     /* 直道基础速度（PWM 满量程 999） */
-#define TRACK_MIN_SPEED       130     /* 满舵时的基础速度 */
+#define TRACK_BASE_SPEED      160     /* 直道基础速度（PWM 满量程 999） */
+#define TRACK_MIN_SPEED       104     /* 满舵时的基础速度 */
 #define TRACK_KP              5       /* 位置项 */
 #define TRACK_KD              2       /* 微分项，抑制左右摆 */
 #define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
-#define TRACK_SPEED_MAX       380     /* 单轮上限 */
+#define TRACK_SPEED_MAX       304     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 #define TRACK_CURVE_POS       20      /* 急弯辅助的最小偏移（单侧内探头的位置）；调小会更早介入 */
 #define TRACK_CURVE_BRAKE_STEP 200    /* 急弯内轮每帧最多下降的 PWM；调大可更快收住内轮 */
@@ -270,8 +270,8 @@ void follow_tick(int ms) {
 
 		if (lost_ms < TRACK_GAP_FORWARD_MS) {
 			/* 断口/空白：无条件先直行 900ms 跨过去 */
-			last_left = 180;
-			last_right = 180;
+			last_left = 145;
+			last_right = 145;
 			motor_set(last_left, last_right);
 		}
 		else {
