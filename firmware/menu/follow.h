@@ -16,4 +16,7 @@ void follow_stop(void);       /* 停车 */
 int  follow_running(void);    /* 1 = 正在跑 */
 void follow_tick(int ms);     /* 控制循环，主循环每 5ms 喂一次 */
 
+int  follow_finished(void);   /* 1 = 已回到起终点（十字）停车 */
+int  follow_lap_ms(void);     /* 上一圈用时（毫秒）；没跑完为 0 */
+
 #endif /* FOLLOW_H */

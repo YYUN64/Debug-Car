@@ -17,6 +17,8 @@
 #include "track.h"
 #include "usart.h"
 #include "encoder.h"
+#include "hw.h"   /* millis / delay_ms */
+#include "regs.h" /* GPIOA */
 
 #define TRACK_BASE_SPEED      200     /* 直道基础速度（PWM 满量程 999） */
 #define TRACK_MIN_SPEED       130     /* 满舵时的基础速度 */
@@ -65,6 +67,25 @@ static int ring_l0 = 0;
 static int ring_r0 = 0;
 
 static int dbg_ms = 0;
+
+/* 起终点（十字）与圈时 */
+static int finished = 0;
+static int armed = 0;        /* 已经离开起终点，下次遇到十字才算到达 */
+static int clear_cnt = 0;
+static uint32_t lap_start = 0;
+static uint32_t lap_ms = 0;
+
+/* PA3 有源蜂鸣器，低电平响 */
+static void buzzer_init(void) {
+	GPIOA->CRL = (GPIOA->CRL & ~(0xFU << 12)) | (0x2U << 12);
+	GPIOA->BSRR = (1U << 3);          /* 高电平 = 不响 */
+}
+
+static void beep(int ms) {
+	GPIOA->BRR = (1U << 3);
+	delay_ms((uint32_t)ms);
+	GPIOA->BSRR = (1U << 3);
+}
 
 static int slew(int now, int target, int step) {
 	if (target > now + step) return now + step;
@@ -147,6 +168,13 @@ void follow_start(void) {
 	ring_turn_dir = 0;
 	ring_cool = 0;
 	dbg_ms = 0;
+	finished = 0;
+	armed = 0;
+	clear_cnt = 0;
+	lap_ms = 0;
+	lap_start = millis();
+	buzzer_init();
+	beep(120);                 /* 发车提示 */
 	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring\r\n");
 	motor_stop();
 }
@@ -158,6 +186,14 @@ void follow_stop(void) {
 
 int follow_running(void) {
 	return running;
+}
+
+int follow_finished(void) {
+	return finished;
+}
+
+int follow_lap_ms(void) {
+	return (int)lap_ms;
 }
 
 void follow_tick(int ms) {
@@ -175,6 +211,31 @@ void follow_tick(int ms) {
 
 	pos = track_position();
 	cnt = track_count();
+
+	if (finished == 1) {       /* 已到终点：停住 */
+		motor_stop();
+		return;
+	}
+
+	/* 离开起终点（连续 10 次不到 4 路压线）后才允许判“到达” */
+	if (cnt <= 2) {
+		clear_cnt++;
+		if (clear_cnt >= 10) {
+			armed = 1;
+		}
+	}
+	else {
+		clear_cnt = 0;
+	}
+
+	/* 回到起终点：十字（>=4 路压线）且已经离开过 */
+	if (armed == 1 && cnt >= 4) {
+		motor_stop();
+		lap_ms = millis() - lap_start;
+		finished = 1;
+		beep(300);             /* 到达提示 */
+		return;
+	}
 
 	if (ring_cool > 0) {
 		ring_cool -= ms;

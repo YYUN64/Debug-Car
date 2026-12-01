@@ -30,3 +30,5 @@ void follow_start(void) { printf("  >> [PC] 循迹开始\n"); }
 void follow_stop(void)  { printf("  >> [PC] 循迹停止\n"); }
 int  follow_running(void) { return 0; }
 void follow_tick(int ms) { (void)ms; }
+int  follow_finished(void) { return 0; }
+int  follow_lap_ms(void) { return 0; }

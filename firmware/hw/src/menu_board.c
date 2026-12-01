@@ -9,6 +9,7 @@
 #include "gfx.h"
 #include "oled.h"
 #include "track.h"
+#include "follow.h"
 
 /* 巡线屏（第 3 屏）底部：5 个格子，实心 = 这一路压黑线 */
 static void draw_track_bar(void)
@@ -32,6 +33,37 @@ static void draw_track_bar(void)
 	}
 }
 
+/* 跑完一圈后显示用时：T 12s（第 4 行） */
+static void draw_lap_time(void)
+{
+	char buf[16];
+	char tmp[8];
+	int t = follow_lap_ms() / 1000;
+	int n = 0;
+	int i = 0;
+
+	buf[i++] = 'T';
+	buf[i++] = ' ';
+
+	if (t == 0) {
+		buf[i++] = '0';
+	}
+	else {
+		while (t > 0 && n < 8) {
+			tmp[n++] = (char)('0' + (t % 10));
+			t = t / 10;
+		}
+		while (n > 0) {
+			buf[i++] = tmp[--n];
+		}
+	}
+
+	buf[i++] = 's';
+	buf[i] = '\0';
+
+	gfx_text(0, 50, buf);
+}
+
 void menu_render(void)
 {
 	int i;
@@ -47,8 +79,13 @@ void menu_render(void)
 		}
 	}
 
-	if (screen == 3) {                    /* 巡线屏：底部加一条传感器指示 */
-		draw_track_bar();
+	if (screen == 3) {
+		if (follow_finished() == 1) {
+			draw_lap_time();              /* 回到起终点：显示圈时 */
+		}
+		else {
+			draw_track_bar();             /* 跑的时候：显示 5 路传感器 */
+		}
 	}
 
 	oled_flush();                         /* 整屏推给屏幕，约 150ms */
