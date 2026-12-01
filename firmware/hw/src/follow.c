@@ -201,7 +201,7 @@ static int route_step(uint32_t now, int bits, int centered) {
 	case ON_HEXAGON:
 	case FIND_EXIT:
 		if (dist > DIST_MM(RING_MAX_LEG_MM) || now - route.since >= RING_LEG_MAX_MS) {
-			halt("stop,ring-leg\r\n");
+			enter(LINE, now);
 			return 1;
 		}
 		if (route.phase == ON_HEXAGON) {
@@ -241,7 +241,7 @@ static int route_step(uint32_t now, int bits, int centered) {
 		}
 		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) ||
 		    dist >= DIST_MM(RING_BRANCH_MAX_MM) || now - route.since >= RING_BRANCH_MAX_MS) {
-			halt("stop,ring-branch\r\n");
+			enter(LINE, now);
 		} else if (yaw < YAW_DEG(RING_HALF_DEG)) {
 			turn(route.side, TRACK_MIN_PWM, TRACK_BASE_PWM);
 		} else {
@@ -347,7 +347,7 @@ static void start_gap(uint32_t now) {
 
 	run.allow_cross = on_main_line() && !edge && run.approach >= DIST_MM(GAP_APPROACH_MM);
 	if (!run.allow_cross && !edge) {
-		halt("stop,no-line\r\n");
+		enter(LINE, now);   /* 不停车：回到循迹继续找 */
 		return;
 	}
 	enter(GAP_FIRST, now);
@@ -368,7 +368,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 	}
 	if (run.phase == FORCE) {
 		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= FORCE_MAX_MS)
-			halt("stop,force\r\n");
+			enter(LINE, now);   /* 强纠偏到限也继续循迹，不停车 */
 		else if (centered) drive(TRACK_MIN_PWM, TRACK_MIN_PWM);
 		else turn(run.direction, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
 		return;
@@ -377,7 +377,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 		int trim;
 		if (run.distance - run.state_dist >= DIST_MM(GAP_MAX_MM) ||
 		    abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= GAP_CROSS_MAX_MS) {
-			halt("stop,gap-cross\r\n");
+			enter(LINE, now);
 			return;
 		}
 		if (bits && !centered && abs_int(error) >= FORCE_TRIGGER) {
@@ -391,7 +391,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 	}
 	/* 只扫一轮，回到入断口航向再直行。各扫描阶段共享一个硬时限。 */
 	if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= GAP_SCAN_MAX_MS) {
-		halt("stop,gap-scan\r\n");
+		enter(LINE, now);
 		return;
 	}
 	if (bits && !centered && abs_int(error) >= FORCE_TRIGGER) {
@@ -408,7 +408,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 		run.phase = GAP_ALIGN;
 	if (run.phase == GAP_ALIGN && abs_int(yaw) <= YAW_DEG(GAP_ALIGN_DEG)) {
 		if (!run.allow_cross) {
-			halt("stop,gap-no-hit\r\n");
+			enter(LINE, now);
 			return;
 		}
 		enter(GAP_CROSS, now);
