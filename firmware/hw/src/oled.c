@@ -161,28 +161,36 @@ static int i2c_write_byte(uint8_t b)
     return i2c_read_ack();
 }
 
+static void (*s_poll)(void);
+
+void oled_set_poll(void (*poll)(void))
+{
+	s_poll = poll;
+}
+
 static int i2c_write(uint8_t addr7, const uint8_t *data, uint16_t n)
 {
-    uint16_t i;
+	uint16_t i;
 
-    i2c_start();
-    if (i2c_write_byte((uint8_t)(addr7 << 1)) == 0)
-    {
-        i2c_stop();
-        return -1;
-    }
+	i2c_start();
+	if (i2c_write_byte((uint8_t)(addr7 << 1)) == 0)
+	{
+		i2c_stop();
+		return -1;
+	}
 
-    for (i = 0; i < n; i++)
-    {
-        if (i2c_write_byte(data[i]) == 0)
-        {
-            i2c_stop();
-            return -2;
-        }
-    }
+	for (i = 0; i < n; i++)
+	{
+		if (i2c_write_byte(data[i]) == 0)
+		{
+			i2c_stop();
+			return -2;
+		}
+		if (s_poll) s_poll();
+	}
 
-    i2c_stop();
-    return 0;
+	i2c_stop();
+	return 0;
 }
 
 static int send_cmds(const uint8_t *cmds, uint16_t n)

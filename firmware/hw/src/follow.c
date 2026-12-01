@@ -1,521 +1,502 @@
-/**
-  ******************************************************************************
-  * @file    follow.c
-  * @brief   五路灰度循迹：正常差速 + 直角原地转 + 丢线找回 + 环岛（里程出环）
-  *
-  * 丢线前稳定居中时尝试跨断口；弯中丢线时沿最后的转向找线。
-  ******************************************************************************
-  */
+#include <stdint.h>
 
 #include "follow.h"
+#include "encoder.h"
+#include "hw.h"
 #include "motor.h"
 #include "track.h"
 #include "usart.h"
-#include "encoder.h"
-#include "hw.h"   /* millis / delay_ms */
-#include "regs.h" /* GPIOA */
 
-#define TRACK_BASE_SPEED      160     /* 直道基础速度（PWM 满量程 999） */
-#define TRACK_MIN_SPEED       104     /* 满舵时的基础速度 */
-#define TRACK_KP              5       /* 位置项 */
-#define TRACK_KD              2       /* 微分项，抑制左右摆 */
-#define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
-#define TRACK_STEER_MAX       200     /* 差速上限 */
-#define TRACK_SPEED_MAX       304     /* 单轮上限 */
-#define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
-#define TRACK_CURVE_POS       30      /* 急弯辅助的最小偏移（单侧内探头的位置）；调小会更早介入 */
-#define TRACK_CURVE_BRAKE_STEP 200    /* 急弯内轮每帧最多下降的 PWM；调大可更快收住内轮 */
-
-#define ENC_ASSIST            0       /* 每拍计数差太小（~0.2），这个阻尼实际无效，先关 */
-#define ENC_K                 1       /* 编码器阻尼系数 */
-#define ENC_MAX               80      /* 编码器纠偏量上限 */
-
-#define TRACK_TRIM_PCT       10
-
-#define TRACK_ARC_INNER      110      /* 强弧线内轮：40 低于电机实际起转，等于没给 */
-#define TRACK_ARC_OUTER      340
-#define TRACK_ARC_MS         120      /* 单次上限 120ms，每 5ms 重判 */
-#define TRACK_ARC_COOL_MS     30      /* 退出后 30ms 内不再触发同类强弧 */       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
-
-#define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
-#define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
-#define TRACK_PIVOT_OUTER     420     /* 原地转：外轮 */
-#define TRACK_PIVOT_INNER     220     /* 原地转：内轮反转的力度 */
-
-#define TRACK_GAP_CENTER_MS   50      /* 跨断口前至少连续居中这么久 */
-#define TRACK_GAP_FORWARD_MS  900     /* 120mm 断口的直行时限 */
-#define TRACK_LOST_SEARCH_MS  500     /* 弯中原地找线的时限 */
-
-/* ---------------- 环岛（六边形） ---------------- */
-#define RING_ENABLE           0       /* 0 = 不上环岛，遇到四岔口直行通过 */
-#define RING_SIDE             1       /* 进环往哪边拐：1=右, -1=左 */
-#define RING_ENTER_MS         450     /* 进环拐多久 */
-#define RING_EXIT_MS          500     /* 出环拐多久 */
-#define RING_TURN_OUTER       220     /* 环岛拐弯：外轮 */
-#define RING_TURN_INNER       80      /* 环岛拐弯：内轮 */
-#define RING_LAP_COUNTS       23000   /* 一圈的编码器计数（日志标定；0=关） */
-#define RING_COOLDOWN_MS      1500    /* 出环后多久不再认岔口 */
-
-#define CROSS_STOP_COUNT      5       /* 第几次十字停车（终点） */
-
-static int running = 0;
-static int last_pos = 0;
-static int lost_ms = 0;
-static int centered_ms = 0;
-static int last_left = 0;
-static int last_right = 0;
-static int pivoting = 0;
-static int turn_dir = 0;
-
-#if ENC_ASSIST
-static int enc_valid = 0;
-static int enc_last_left = 0;
-static int enc_last_right = 0;
+#ifndef PORT_RING
+#define PORT_RING                 0
 #endif
 
-static int ring_state = 0;
-static int ring_turn_ms = 0;
-static int ring_turn_dir = 0;
-static int ring_cool = 0;
+#define FOLLOW_OBSERVE_MS         3
+#define FOLLOW_CONTROL_MS        36
+#define FOLLOW_OBSERVE_JITTER_MS  2
+#define CROSS_CONFIRM_MS         12
+#define CROSS_CLEAR_MS           30
+#define CROSS_EXIT_DRIVE_MS      45
+#define CROSS_STOP_COUNT          5
 
-static int dbg_ms = 0;
+/* 需实车标定：每轮每米计数，右轮归一到左轮尺度后测每 100° 的差分。 */
+#define ENC_LEFT_PER_M         6900
+#define ENC_RIGHT_PER_M        6900
+#define ENC_DIFF_PER_100_DEG   1740
+#define DIST_MM(mm) ((mm) * (2 * ENC_LEFT_PER_M) / 1000)
+#define YAW_DEG(deg) ((deg) * ENC_DIFF_PER_100_DEG / 100)
 
-/* 起终点（十字）与圈时 */
-static int finished = 0;
-static int cross_count = 0;   /* 已经过了几个十字 */
-static int cross_run = 0;     /* 连续多少帧 5 路全黑（去抖） */
-static int cross_pass = 0;    /* 正在通过十字，锁存 */
-static int left_run = 0;      /* 连续 123 帧数 */
-static int right_run = 0;     /* 连续 345 帧数 */
-static int pivot_ms = 0;      /* 定时自转剩余 */
-static int pivot_dir = 0;
-static uint32_t pivot_cool = 0;   /* 自转结束后这段时间内不许再转 */
-static int arc_ms = 0;            /* 强弧线剩余时间 */
-static int arc_dir = 0;           /* 强弧线方向：-1 左，+1 右 */
-static uint32_t arc_cool = 0;
-static int armed = 0;        /* 已经离开起终点，下次遇到十字才算到达 */
-static int clear_cnt = 0;
-static uint32_t lap_start = 0;
-static uint32_t lap_ms = 0;
+/* 需实车标定：PWM 为本车 TIM1 的 0~999 尺度。 */
+#define TRACK_BASE_PWM          260
+#define TRACK_MIN_PWM           110
+#define TRACK_MAX_PWM           520
+#define TRACK_LEFT_TRIM_PCT       4
+#define TRACK_PID_SCALE        1000
+#define TRACK_PID_KP           1300
+#define TRACK_PID_KI              2
+#define TRACK_PID_KD            200
+#define TRACK_PID_I_LIMIT     10000
+#define TRACK_SLOWDOWN_PCT       35
+#define TRACK_DEADBAND           15
+#define FORCE_TRIGGER           100
+#define FORCE_CONFIRM_MS          6
+#define FORCE_SHOULDER_MS        15
+#define FORCE_REJOIN_MS           6
+#define FORCE_OUTER_PWM         430
+#define FORCE_INNER_PWM         120
+#define FORCE_MAX_DEG           105
+#define FORCE_MAX_MS            750
 
-/* PA3 有源蜂鸣器，低电平响 */
-static void buzzer_init(void) {
-	GPIOA->CRL = (GPIOA->CRL & ~(0xFU << 12)) | (0x2U << 12);
-	GPIOA->BSRR = (1U << 3);          /* 高电平 = 不响 */
+#define GAP_WHITE_MS             12
+#define GAP_EDGE_MEMORY_MS      144
+#define GAP_APPROACH_MM          50
+#define GAP_MAX_MM              180
+#define GAP_SCAN_DEG             16
+#define GAP_CORNER_DEG           47
+#define GAP_ALIGN_DEG             3
+#define GAP_ALIGN_KP              8
+#define GAP_ALIGN_MIN_PWM       110
+#define GAP_STRAIGHT_PWM        190
+#define GAP_SCAN_PWM            205
+#define GAP_HEADING_TRIM_MAX     65
+#define GAP_HEADING_KP            3
+#define GAP_SCAN_MAX_MS         900
+#define GAP_CROSS_MAX_MS       1600
+
+typedef enum {
+	LINE, FORCE, GAP_FIRST, GAP_OTHER, GAP_ALIGN, GAP_CROSS
+} FollowPhase;
+
+static struct {
+	int running, finished, crosses, cross_locked;
+	int sampled, was_wide, was_narrow, was_center, was_white, cross_active;
+	int edge, candidate, last_error, integral, pid_ready;
+	int direction, allow_cross, scan_degrees;
+	FollowPhase phase;
+	uint32_t start, lap, observed, controlled, state_at;
+	uint32_t wide_at, last_wide, narrow_at, center_at, white_at, edge_at, candidate_at;
+	uint32_t prev_left, prev_right, start_left, start_right;
+	int32_t right_remainder, distance, yaw, state_dist, state_yaw, approach;
+} run;
+
+static int abs_int(int value) {
+	return value < 0 ? -value : value;
 }
 
-static void beep(int ms) {
-	GPIOA->BRR = (1U << 3);
-	delay_ms((uint32_t)ms);
-	GPIOA->BSRR = (1U << 3);
+static int limit(int value, int min, int max) {
+	if (value < min) return min;
+	if (value > max) return max;
+	return value;
 }
 
-static int slew(int now, int target, int step) {
-	if (target > now + step) return now + step;
-	if (target < now - step) return now - step;
-	return target;
+static void drive(int left, int right) {
+	if (!run.running) return;
+	if (left > 0 && right > 0)
+		left += left * TRACK_LEFT_TRIM_PCT / 100;
+	motor_set(limit(left, -TRACK_MAX_PWM, TRACK_MAX_PWM),
+	          limit(right, -TRACK_MAX_PWM, TRACK_MAX_PWM));
 }
 
-static void dbg_line(int st, int pos, int l, int r) {
-	dbg_ms += 5;
-	if (dbg_ms < 50) {
-		return;
+static void halt(const char *reason) {
+	follow_stop();
+	uart_puts(reason);
+}
+
+static void turn(int dir, int inner, int outer) {
+	/* 航向和位置均以右转为正。 */
+	drive(dir > 0 ? outer : inner, dir > 0 ? inner : outer);
+}
+
+static void enter(FollowPhase phase, uint32_t now) {
+	run.phase = phase;
+	run.state_at = now;
+	run.state_dist = run.distance;
+	run.state_yaw = run.yaw;
+	run.candidate = 0;
+	run.pid_ready = 0;
+	run.integral = 0;
+}
+
+static void sample_encoder(int approach) {
+	uint32_t left = (uint32_t)encoder_left();
+	uint32_t right = (uint32_t)encoder_right();
+	int32_t dl = (int32_t)(left - run.prev_left);
+	/* 右轮原始计数前进为负。保留除法余数，避免小增量被反复截掉。 */
+	int32_t scaled = (int32_t)(run.prev_right - right) * ENC_LEFT_PER_M +
+	                 run.right_remainder;
+	int32_t dr = scaled / ENC_RIGHT_PER_M;
+
+	run.prev_left = left;
+	run.prev_right = right;
+	run.right_remainder = scaled % ENC_RIGHT_PER_M;
+	run.distance += dl + dr;
+	run.yaw += dl - dr;
+	if (approach && dl > 0 && dr > 0)
+		run.approach = limit(run.approach + dl + dr, 0, DIST_MM(GAP_APPROACH_MM));
+}
+
+static void line_pid(int error) {
+	int correction;
+	int base;
+	int derivative;
+
+	if (abs_int(error) < TRACK_DEADBAND) error = 0;
+	derivative = run.pid_ready ? error - run.last_error : 0;
+
+	run.integral = limit(run.integral + error, -TRACK_PID_I_LIMIT, TRACK_PID_I_LIMIT);
+	correction = (TRACK_PID_KP * error + TRACK_PID_KI * run.integral +
+	              TRACK_PID_KD * derivative) / TRACK_PID_SCALE;
+	base = TRACK_BASE_PWM - abs_int(error) * TRACK_SLOWDOWN_PCT / 100;
+	run.last_error = error;
+	run.pid_ready = 1;
+	drive(limit(base + correction, TRACK_MIN_PWM, TRACK_MAX_PWM),
+	      limit(base - correction, TRACK_MIN_PWM, TRACK_MAX_PWM));
+}
+
+#if PORT_RING
+/* 六边形预留：需实车标定分岔图案、边长、转角和距离窗口。 */
+#define RING_HALF_DEG            30
+#define RING_CORNER_DEG          40
+#define RING_MIN_LEG_MM         239
+#define RING_MAX_LEG_MM         725
+#define RING_EXIT_WINDOW_MM     220
+#define RING_CLEAR_MM           141
+#define RING_BRANCH_MAX_MM      304
+#define RING_REARM_MM           130
+#define RING_BRANCH_MAX_MS     2000
+#define RING_LEG_MAX_MS       12000
+#define RING_CORNERS              5
+
+typedef enum {
+	FIND_ENTRY, SELECT_ENTRY, ON_HEXAGON, FIND_EXIT, SELECT_EXIT, ON_OUTER_LINE
+} RoutePhase;
+
+static struct {
+	RoutePhase phase;
+	int side, corners, fork;
+	int32_t dist, yaw;
+	uint32_t since, fork_at;
+} route;
+
+static int on_main_line(void) {
+	return route.phase == FIND_ENTRY || route.phase == ON_OUTER_LINE;
+}
+
+static void route_enter(RoutePhase phase, uint32_t now) {
+	route.phase = phase;
+	route.dist = run.distance;
+	route.yaw = run.yaw;
+	route.since = now;
+	route.fork = 0;
+}
+
+static int route_step(uint32_t now, int bits, int centered) {
+	int32_t dist = run.distance - route.dist;
+	int32_t yaw = route.side * (run.yaw - route.yaw);
+
+	switch (route.phase) {
+	case ON_OUTER_LINE:
+		if (dist >= DIST_MM(RING_REARM_MM) && centered) route_enter(FIND_ENTRY, now);
+		return 0;
+	case ON_HEXAGON:
+	case FIND_EXIT:
+		if (dist > DIST_MM(RING_MAX_LEG_MM) || now - route.since >= RING_LEG_MAX_MS) {
+			halt("stop,ring-leg\r\n");
+			return 1;
+		}
+		if (route.phase == ON_HEXAGON) {
+			if (dist < DIST_MM(RING_MIN_LEG_MM)) route.yaw = run.yaw;
+			else if (yaw >= YAW_DEG(RING_CORNER_DEG) && centered) {
+				route.corners++;
+				route_enter(route.corners == RING_CORNERS ? FIND_EXIT : ON_HEXAGON, now);
+			}
+			return 0;
+		}
+		if (dist < DIST_MM(RING_EXIT_WINDOW_MM)) return 0;
+		/* 出环窗口打开后，沿用入口的连续分岔确认。 */
+		/* fall through */
+	case FIND_ENTRY: {
+		int side = bits == 28 ? -1 : bits == 7 ? 1 : 0;
+		if (side != route.fork) {
+			route.fork = side;
+			route.fork_at = now;
+		}
+		if (!side || now - route.fork_at < CROSS_CONFIRM_MS || run.phase != LINE) return 0;
+		if (route.phase == FIND_ENTRY) {
+			route.side = side;
+			route.corners = 0;
+			route_enter(SELECT_ENTRY, now);
+		} else {
+			route_enter(SELECT_EXIT, now);
+		}
+		enter(LINE, now);
+		turn(route.side, TRACK_MIN_PWM, TRACK_BASE_PWM);
+		return 1;
 	}
-	dbg_ms = 0;
-
-	uart_put_int(track_mask());
-	uart_putc(',');
-	uart_put_int(pos);
-	uart_putc(',');
-	uart_put_int(st);
-	uart_putc(',');
-	uart_put_int(l);
-	uart_putc(',');
-	uart_put_int(r);
-	uart_putc(',');
-	uart_put_int(track_count());
-	uart_putc(',');
-	uart_put_int(encoder_left());
-	uart_putc(',');
-	uart_put_int(encoder_right());
-	uart_putc(',');
-	uart_put_int(ring_state);
-	uart_putc('\r');
-	uart_putc('\n');
+	case SELECT_ENTRY:
+	case SELECT_EXIT:
+		if (dist >= DIST_MM(RING_CLEAR_MM) && centered && yaw >= YAW_DEG(RING_HALF_DEG)) {
+			route_enter(route.phase == SELECT_EXIT ? ON_OUTER_LINE : ON_HEXAGON, now);
+			return 0;
+		}
+		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) ||
+		    dist >= DIST_MM(RING_BRANCH_MAX_MM) || now - route.since >= RING_BRANCH_MAX_MS) {
+			halt("stop,ring-branch\r\n");
+		} else if (yaw < YAW_DEG(RING_HALF_DEG)) {
+			turn(route.side, TRACK_MIN_PWM, TRACK_BASE_PWM);
+		} else {
+			drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+		}
+		return 1;
+	}
+	return 0;
 }
-
-/* 原地转：dir > 0 往右转（左轮前进、右轮后退） */
-static void pivot(int dir) {
-	if (dir > 0) {
-		motor_set(TRACK_PIVOT_OUTER, -TRACK_PIVOT_INNER);
-	}
-	else {
-		motor_set(-TRACK_PIVOT_INNER, TRACK_PIVOT_OUTER);
-	}
-	last_left = 0;
-	last_right = 0;
+#else
+static int on_main_line(void) {
+	return 1;
 }
-
-/* 环岛缓拐：dir > 0 往右 */
-static void ring_turn(int dir) {
-	if (dir > 0) {
-		motor_set(RING_TURN_OUTER, RING_TURN_INNER);
-	}
-	else {
-		motor_set(RING_TURN_INNER, RING_TURN_OUTER);
-	}
-	last_left = 0;
-	last_right = 0;
-}
+#endif
 
 void follow_start(void) {
-	running = 1;
-#if ENC_ASSIST
-	enc_valid = 0;
+	unsigned char *bytes = (unsigned char *)&run;
+	unsigned int i;
+
+	for (i = 0; i < sizeof(run); i++) bytes[i] = 0;
+	run.start = millis();
+	run.start_left = run.prev_left = (uint32_t)encoder_left();
+	run.start_right = run.prev_right = (uint32_t)encoder_right();
+#if PORT_RING
+	route.corners = 0;
+	route_enter(FIND_ENTRY, run.start);
 #endif
-	last_pos = 0;
-	lost_ms = 0;
-	centered_ms = 0;
-	last_left = 0;
-	last_right = 0;
-	pivoting = 0;
-	turn_dir = 0;
-	ring_state = 0;
-	ring_turn_ms = 0;
-	ring_turn_dir = 0;
-	ring_cool = 0;
-	dbg_ms = 0;
-	finished = 0;
-	cross_count = 0;
-	cross_run = 0;
-	cross_pass = 0;
-	left_run = 0;
-	right_run = 0;
-	pivot_ms = 0;
-	pivot_cool = 0;
-	arc_ms = 0;
-	arc_cool = 0;
-	armed = 0;
-	clear_cnt = 0;
-	lap_ms = 0;
-	lap_start = millis();
-	buzzer_init();
-	beep(120);                 /* 发车提示 */
-	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring\r\n");
 	motor_stop();
+	run.running = 1;
+	uart_puts("follow,start\r\n");
 }
 
 void follow_stop(void) {
-	running = 0;
+	int was_running = run.running;
+
+	run.running = 0;
 	motor_stop();
+	if (was_running) {
+		/* 原始计数，保留右轮反号，便于同时标定比例和接线极性。 */
+		uart_puts("enc,");
+		uart_put_int((int32_t)((uint32_t)encoder_left() - run.start_left));
+		uart_putc(',');
+		uart_put_int((int32_t)((uint32_t)encoder_right() - run.start_right));
+		uart_puts("\r\n");
+	}
 }
 
 int follow_running(void) {
-	return running;
+	return run.running;
 }
 
 int follow_finished(void) {
-	return finished;
+	return run.finished;
 }
 
 int follow_lap_ms(void) {
-	return (int)lap_ms;
+	return (int)run.lap;
+}
+
+static int cross_step(uint32_t now, int wide, int narrow) {
+	if (run.cross_locked && narrow && now - run.narrow_at >= CROSS_CLEAR_MS)
+		run.cross_locked = 0;
+	if (wide && !run.cross_locked && now - run.wide_at >= CROSS_CONFIRM_MS) {
+		run.cross_locked = 1;
+		run.crosses++;
+		if (run.crosses == CROSS_STOP_COUNT) {
+			run.lap = now - run.start;
+			run.finished = 1;
+			halt("finish,5\r\n");
+			return 1;
+		}
+		uart_puts("cross,");
+		uart_put_int(run.crosses);
+		uart_puts("\r\n");
+	}
+	/* 离开宽条带后，计数继续锁存，电机直行覆盖有独立时限。 */
+	if (wide) run.last_wide = now;
+	if (wide || (run.cross_locked && now - run.last_wide < CROSS_EXIT_DRIVE_MS)) {
+		if (!run.cross_active) {
+			enter(LINE, now);
+			run.approach = 0;
+			run.edge = 0;
+			drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+		}
+		run.cross_active = 1;
+		return 1;
+	}
+	run.cross_active = 0;
+	return 0;
+}
+
+static void start_force(uint32_t now, int dir) {
+	enter(FORCE, now);
+	run.direction = dir;
+	run.edge = dir;
+	run.edge_at = now;
+	run.approach = 0;
+	turn(dir, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
+}
+
+static void start_gap(uint32_t now) {
+	int edge = now - run.edge_at <= GAP_EDGE_MEMORY_MS ? run.edge : 0;
+
+	run.allow_cross = on_main_line() && !edge && run.approach >= DIST_MM(GAP_APPROACH_MM);
+	if (!run.allow_cross && !edge) {
+		halt("stop,no-line\r\n");
+		return;
+	}
+	enter(GAP_FIRST, now);
+	run.direction = edge ? edge : 1;
+	run.scan_degrees = edge ? GAP_CORNER_DEG : GAP_SCAN_DEG;
+	run.approach = 0;
+	turn(run.direction, -GAP_SCAN_PWM, GAP_SCAN_PWM);
+}
+
+static void recover(uint32_t now, int bits, int error, int centered) {
+	int32_t yaw = run.yaw - run.state_yaw;
+
+	if (centered && now - run.center_at >= FORCE_REJOIN_MS) {
+		enter(LINE, now);
+		run.edge = 0;
+		line_pid(error);
+		return;
+	}
+	if (run.phase == FORCE) {
+		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= FORCE_MAX_MS)
+			halt("stop,force\r\n");
+		else if (centered) drive(TRACK_MIN_PWM, TRACK_MIN_PWM);
+		else turn(run.direction, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
+		return;
+	}
+	if (run.phase == GAP_CROSS) {
+		int trim;
+		if (run.distance - run.state_dist >= DIST_MM(GAP_MAX_MM) ||
+		    abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= GAP_CROSS_MAX_MS) {
+			halt("stop,gap-cross\r\n");
+			return;
+		}
+		if (bits && !centered && abs_int(error) >= FORCE_TRIGGER) {
+			start_force(now, error < 0 ? -1 : 1);
+			return;
+		}
+		trim = limit(-yaw * (100 * GAP_HEADING_KP) / ENC_DIFF_PER_100_DEG,
+		             -GAP_HEADING_TRIM_MAX, GAP_HEADING_TRIM_MAX);
+		drive(GAP_STRAIGHT_PWM + trim, GAP_STRAIGHT_PWM - trim);
+		return;
+	}
+	/* 只扫一轮，回到入断口航向再直行。各扫描阶段共享一个硬时限。 */
+	if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= GAP_SCAN_MAX_MS) {
+		halt("stop,gap-scan\r\n");
+		return;
+	}
+	if (bits && !centered && abs_int(error) >= FORCE_TRIGGER) {
+		start_force(now, error < 0 ? -1 : 1);
+		return;
+	}
+	if (centered) {
+		drive(TRACK_MIN_PWM, TRACK_MIN_PWM);
+		return;
+	}
+	if (run.phase == GAP_FIRST && run.direction * yaw >= YAW_DEG(run.scan_degrees))
+		run.phase = GAP_OTHER;
+	if (run.phase == GAP_OTHER && run.direction * yaw <= -YAW_DEG(GAP_SCAN_DEG))
+		run.phase = GAP_ALIGN;
+	if (run.phase == GAP_ALIGN && abs_int(yaw) <= YAW_DEG(GAP_ALIGN_DEG)) {
+		if (!run.allow_cross) {
+			halt("stop,gap-no-hit\r\n");
+			return;
+		}
+		enter(GAP_CROSS, now);
+		drive(GAP_STRAIGHT_PWM, GAP_STRAIGHT_PWM);
+		return;
+	}
+	if (run.phase == GAP_ALIGN) {
+		int pwm = limit(abs_int(yaw) * (100 * GAP_ALIGN_KP) / ENC_DIFF_PER_100_DEG,
+		                GAP_ALIGN_MIN_PWM, GAP_SCAN_PWM);
+		turn(yaw > 0 ? -1 : 1, -pwm, pwm);
+	} else {
+		int dir = run.phase == GAP_OTHER ? -run.direction : run.direction;
+		turn(dir, -GAP_SCAN_PWM, GAP_SCAN_PWM);
+	}
 }
 
 void follow_tick(int ms) {
-	int pos;
-	int cnt;
-	int steer;
-	int base;
-	int speed;
-	int left;
-	int right;
-#if ENC_ASSIST
-	int enc_prev_valid = enc_valid;
+	uint32_t now = millis();
+	int bits, count = 0, sum = 0;
+	int wide, narrow, centered, error, side, control, i;
+	int continuous;
 
-	/* 提前返回的分支不保留采样基准 */
-	enc_valid = 0;
+	/* 兼容现有入口。以实测时钟计时，漏采时不补造灰度帧。 */
+	(void)ms;
+	if (!run.running || (run.sampled && now - run.observed < FOLLOW_OBSERVE_MS)) return;
+
+	bits = track_mask();
+	for (i = 0; i < 5; i++) {
+		if (bits & (1 << i)) {
+			count++;
+			sum += i - 2;
+		}
+	}
+	wide = (bits & 17) == 17 && count >= 4;
+	narrow = count > 0 && count <= 2;
+	centered = (bits & 4) && !(bits & 17) && narrow;
+	error = count ? sum * 100 / count : 0;
+	continuous = run.sampled && now - run.observed <= FOLLOW_OBSERVE_MS + FOLLOW_OBSERVE_JITTER_MS;
+	if (!continuous || !run.was_wide) run.wide_at = now;
+	if (!continuous || !run.was_narrow) run.narrow_at = now;
+	if (!continuous || !run.was_center) run.center_at = now;
+	/* 持续无观测不能延长丢线后的旧输出。 */
+	if (!run.was_white) run.white_at = now;
+	if (!continuous) run.candidate = 0;
+	if (!run.sampled && wide) run.cross_locked = 1;
+
+	control = !run.sampled || now - run.controlled >= FOLLOW_CONTROL_MS;
+	if (control) {
+		sample_encoder(continuous && centered && run.was_center &&
+		               run.phase == LINE && !run.cross_active && on_main_line());
+		run.controlled = now;
+	}
+	run.sampled = 1;
+	run.observed = now;
+	run.was_wide = wide;
+	run.was_narrow = narrow;
+	run.was_center = centered;
+	run.was_white = !bits;
+
+	if (on_main_line() && cross_step(now, wide, narrow)) return;
+#if PORT_RING
+	if (route_step(now, bits, centered)) return;
 #endif
 
-	if (running == 0) {
+	if (run.phase != LINE) {
+		recover(now, bits, error, centered);
+		return;
+	}
+	if (!bits) {
+		run.candidate = 0;
+		if (now - run.white_at >= GAP_WHITE_MS) start_gap(now);
 		return;
 	}
 
-	pos = track_position();
-	cnt = track_count();
-
-	if (finished == 1) {       /* 已到终点：停住 */
-		motor_stop();
+	if (!centered) run.approach = 0;
+	side = abs_int(error) >= FORCE_TRIGGER ? (error < 0 ? -1 : 1) : 0;
+	if (side) {
+		run.edge = side;
+		run.edge_at = now;
+	}
+	if (side != run.candidate) {
+		run.candidate = side;
+		run.candidate_at = now;
+	}
+	if (side && now - run.candidate_at >=
+	    (uint32_t)((bits & 4) ? FORCE_SHOULDER_MS : FORCE_CONFIRM_MS)) {
+		start_force(now, side);
 		return;
 	}
-
-
-
-	if (ring_cool > 0) {
-		ring_cool -= ms;
-	}
-
-	/* ---------- 强弧线：内轮 40 外轮 420，边走边拐 ---------- */
-	if (arc_ms > 0) {
-		int am = track_mask();
-		int ac = 0;
-		int ai;
-		for (ai = 0; ai < 5; ai++) {
-			if (am & (1 << ai)) ac++;
-		}
-
-		arc_ms -= ms;
-
-		/* 重新见到中心线（连续 2 帧）或到时限 → 退出强弧 */
-		if (ac <= 2 && (am & 4)) {
-			arc_ms = 0;
-		}
-		if (arc_ms <= 0) arc_cool = millis() + TRACK_ARC_COOL_MS;
-		if (arc_dir < 0) motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
-		else             motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
-		dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
-		return;
-	}
-
-	/* ---------- 定时自转（直角用） ---------- */
-	if (pivot_ms > 0) {
-		pivot_ms -= ms;
-		if (pivot_ms <= 0) {
-			pivot_cool = millis() + 250;   /* 转完歇 250ms，只跑循迹，防止连转 */
-		}
-		pivot(pivot_dir);
-		dbg_line(1, pos, 0, 0);
-		return;
-	}
-
-	/* ---------- 环岛拐弯中 ---------- */
-	if (ring_turn_ms > 0) {
-		ring_turn_ms -= ms;
-		ring_turn(ring_turn_dir);
-		dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
-		return;
-	}
-
-	/* ---------- 丢线：根据丢线前的轨迹跨断口或转向找线 ---------- */
-	if (pos == 99) {
-		lost_ms += ms;
-
-		if (lost_ms < TRACK_GAP_FORWARD_MS) {
-			/* 断口/空白：无条件先直行 900ms 跨过去 */
-			last_left = 145;
-			last_right = 145;
-			motor_set(last_left, last_right);
-		}
-		else {
-			/* 扫线：左 300ms → 右 600ms → 回正 300ms，循环 */
-			int t = (lost_ms - TRACK_GAP_FORWARD_MS) % 1200;
-
-			if (t < 300) {
-				pivot(-1);
-			}
-			else if (t < 900) {
-				pivot(1);
-			}
-			else {
-				pivot(-1);
-			}
-		}
-
-		dbg_line(3, pos, -1, -1);
-		return;
-	}
-
-	lost_ms = 0;
-
-	/* ---------- 按【图案】判定（车主给的规则 + Codex 建议的去抖） ----------
-	 *   12345 = 最左…最右，压黑线为 1
-	 *   5 路全黑（连续 3 帧） → 十字：直行计数，第 CROSS_STOP_COUNT 次停车
-	 *   123 / 345 连续 3 帧    → 直角：定时自转 450ms
-	 *   1、5 黑                → 大拐弯：定时自转，方向看 2/4，没有就沿用上次偏向
-	 *   234 黑                 → 小拐弯：方向沿用上次偏向
-	 *   其它                   → PD 循迹
-	 */
-	{
-		int m = track_mask();
-		int s1 = m & 1;
-		int s2 = m & 2;
-		int s3 = m & 4;
-		int s4 = m & 8;
-		int s5 = m & 16;
-
-		/* --- 十字：最左、最右【同时】压线才算。
-		 *   十字的垂直线横跨整个阵列 → 1、5 都黑；
-		 *   六边形挂接点是两条腿分开 → 最外侧不会同时黑，留给转向规则处理。 --- */
-		if (s1 && s5 && cnt >= 4) {
-			cross_run++;
-		}
-		else {
-			cross_run = 0;
-		}
-
-		if (cross_run >= 3 && cross_pass == 0) {
-			cross_pass = 1;
-			cross_count++;
-
-			if (cross_count >= CROSS_STOP_COUNT) {
-				motor_stop();
-				lap_ms = millis() - lap_start;
-				finished = 1;
-				beep(300);
-				return;
-			}
-		}
-
-		/* 先解锁再直行（顺序反了 cross_pass 永远清不掉） */
-		if (cnt <= 2) {
-			cross_run = 0;
-			if (cross_pass == 1) {
-				clear_cnt++;
-				if (clear_cnt >= 10) {
-					cross_pass = 0;
-					clear_cnt = 0;
-				}
-			}
-		}
-
-		if (cross_pass == 1 || (s1 && s5 && cnt >= 4)) {
-			/* 十字内部 / 进出过渡：一律直行，禁止拐弯判定 */
-			last_left = 0;
-			last_right = 0;
-			motor_set(160, 160);
-			dbg_line(4, pos, 160, 160);
-			return;
-		}
-
-		/* --- 123 / 345：强弧线过弯（内轮仍向前，所以不会原地转圈） --- */
-		if (s1 && s2 && s3 && !s5 && millis() >= arc_cool) {
-			arc_dir = -1;
-			arc_ms = TRACK_ARC_MS;
-			motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
-			dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
-			return;
-		}
-		if (s3 && s4 && s5 && !s1 && millis() >= arc_cool) {
-			arc_dir = 1;
-			arc_ms = TRACK_ARC_MS;
-			motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
-			dbg_line(1, pos, TRACK_ARC_OUTER, TRACK_ARC_INNER);
-			return;
-		}
-
-		/* --- 1、5 同时黑（但不是十字）：给一次强差速，不自转 --- */
-		if (s1 && s5) {
-			if (s2 && !s4) {
-				motor_set(60, 300);
-			}
-			else if (s4 && !s2) {
-				motor_set(300, 60);
-			}
-			else {
-				motor_set(200, 200);
-			}
-			dbg_line(4, pos, 200, 200);
-			return;
-		}
-
-		/* --- 234 暗：小拐弯，方向沿用上次偏向 --- */
-		if (s2 && s3 && s4) {
-			if (turn_dir < 0)      motor_set(120, 260);
-			else if (turn_dir > 0) motor_set(260, 120);
-			else                   motor_set(200, 200);
-			dbg_line(4, pos, 200, 200);
-			return;
-		}
-	}
-
-	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记） */
-	if (pos >= 15)  turn_dir = 1;
-	if (pos <= -15) turn_dir = -1;
-
-	/* ---------- 直角：只剩最外侧压线 → 原地转 ---------- */
-	if (pos >= TRACK_PIVOT_ENTER)  pivoting = 1;
-	if (pos <= -TRACK_PIVOT_ENTER) pivoting = 1;
-	if (pos > -TRACK_PIVOT_EXIT && pos < TRACK_PIVOT_EXIT) pivoting = 0;
-
-	if (!pivoting && cnt <= 2 && pos > -TRACK_DEADBAND && pos < TRACK_DEADBAND) {
-		if (centered_ms < TRACK_GAP_CENTER_MS) centered_ms += ms;
-		if (centered_ms >= TRACK_GAP_CENTER_MS) turn_dir = 0;
-	}
-	else {
-		centered_ms = 0;
-	}
-
-	if (pivoting) {
-		if (pos >= 0) pivot(1);
-		else          pivot(-1);
-		last_pos = pos;
-		dbg_line(1, pos, 0, 0);
-		return;
-	}
-
-	/* ---------- 正常循迹 ---------- */
-	if (pos > -TRACK_DEADBAND && pos < TRACK_DEADBAND) {
-		pos = 0;
-	}
-
-	steer = pos * TRACK_KP + (pos - last_pos) * TRACK_KD;
-	last_pos = pos;
-
-#if ENC_ASSIST
-	int enc_left = encoder_left();
-	int enc_right = encoder_right();
-	/* 用无符号减法处理回绕，右轮交换减数以统一前进方向 */
-	int dl = (int)((unsigned int)enc_left - (unsigned int)enc_last_left);
-	int dr = (int)((unsigned int)enc_last_right - (unsigned int)enc_right);
-
-	/* 首次只记基准，双轮清零或单周期计数突跳时跳过纠偏 */
-	if (enc_prev_valid && (enc_left != 0 || enc_right != 0) &&
-	    dl >= -1024 && dl <= 1024 && dr >= -1024 && dr <= 1024) {
-		/* 左轮更快时减小 steer，降低左轮相对速度 */
-		int assist = (dr - dl) * ENC_K;
-
-		if (assist > ENC_MAX)  assist = ENC_MAX;
-		if (assist < -ENC_MAX) assist = -ENC_MAX;
-		steer += assist;
-	}
-	enc_last_left = enc_left;
-	enc_last_right = enc_right;
-	enc_valid = 1;
-#endif
-
-	if (steer > TRACK_STEER_MAX)  steer = TRACK_STEER_MAX;
-	if (steer < -TRACK_STEER_MAX) steer = -TRACK_STEER_MAX;
-
-	/* 偏得越多，基础速度越低 */
-	speed = pos;
-	if (speed < 0) speed = -speed;
-	base = TRACK_BASE_SPEED - speed * 2;
-	if (base < TRACK_MIN_SPEED) base = TRACK_MIN_SPEED;
-
-	/* 线偏右（pos > 0）→ 左轮快、右轮慢 */
-	left  = base + steer;
-	right = base - steer;
-
-	/* 明显偏向一侧时收住内轮，降低进弯速度并缩小转弯半径 */
-	if (pos <= -TRACK_CURVE_POS) left = 0;
-	if (pos >= TRACK_CURVE_POS)  right = 0;
-
-	if (left > TRACK_SPEED_MAX)  left = TRACK_SPEED_MAX;
-	if (left < 0)                left = 0;
-	if (right > TRACK_SPEED_MAX) right = TRACK_SPEED_MAX;
-	if (right < 0)               right = 0;
-
-	/* 左轮慢 4%：只在两轮都正转时补（自转不补，否则转不圆） */
-	if (left > 0 && right > 0) {
-		left = left + left * TRACK_TRIM_PCT / 100;
-		if (left > TRACK_SPEED_MAX) left = TRACK_SPEED_MAX;
-	}
-
-	left  = slew(last_left, left, pos <= -TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
-	right = slew(last_right, right, pos >= TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
-	last_left = left;
-	last_right = right;
-
-	motor_set(left, right);
-	dbg_line(5, pos, left, right);   /* 5 = 在环里正常循迹（ring=1 时看这一列） */
+	if (control || !run.pid_ready) line_pid(error);
 }

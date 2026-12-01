@@ -20,15 +20,20 @@
 #include "usart.h"
 #include "encoder.h"
 
+/* OLED 发送过程中也调用，避免整屏刷新拉长控制拍。 */
+static void poll_motion(void) {
+	encoder_update();
+	follow_tick(0);
+}
+
 int main(void) {
 	uint32_t now;
 	uint32_t last_scan = 0;
 	uint32_t last_tick = 0;
-	uint32_t last_follow = 0;
 	uint32_t last_run_draw = 0;
-	uint32_t last_enc = 0;
 	uint32_t last_hb = 0;
 	int key;
+	int was_running = 0;
 	int led1_now = -1;
 	int led2_now = -1;
 
@@ -39,24 +44,13 @@ int main(void) {
 	motor_init();   /* TB6612 + TIM1 PWM */
 	track_init();   /* 五路灰度 */
 	encoder_init(); /* 左右轮编码器 */
+	oled_set_poll(poll_motion);
 	menu_init();
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {
+		poll_motion();
 		now = millis();
-
-		/* 编码器 1ms 轮询一次（太快会把导线毛刺也数进去） */
-		if (now - last_enc >= 1) {
-			last_enc = now;
-			encoder_update();
-		}
-
-		/* 没在跑车时每秒一个心跳，确认串口通 */
-		if (follow_running() == 0 && now - last_hb >= 1000) {
-			last_hb = now;
-			uart_puts("hb\r\n");
-		}
-
 
 		/* 每 5ms 扫一次键（两键：NEXT / CONFIRM，长按 CONFIRM = 返回） */
 		if (now - last_scan >= 5) {
@@ -71,11 +65,9 @@ int main(void) {
 		menu_tick((int)(now - last_tick));
 		last_tick = now;
 
-		/* 循迹控制：5ms 一次 */
-		if (now - last_follow >= 5) {
-			follow_tick((int)(now - last_follow));
-			last_follow = now;
-		}
+		/* 到终点时马上让现有菜单刷新圈时。 */
+		if (was_running && !follow_running()) menu_mark_dirty();
+		was_running = follow_running();
 
 		/* 没在跑的时候每秒打一个心跳，方便确认串口通不通 */
 		if (follow_running() == 0 && now - last_hb >= 1000) {

@@ -21,8 +21,8 @@ static const signed char qtab[16] = {
 
 static int l_prev = 0;
 static int r_prev = 0;
-static int l_count = 0;
-static int r_count = 0;
+static uint32_t l_count = 0;
+static uint32_t r_count = 0;
 
 void encoder_init(void) {
 	/* PA6 / PA7：上拉输入（0x8） */
@@ -57,11 +57,11 @@ void encoder_update(void) {
 }
 
 int encoder_left(void) {
-	return l_count;
+	return (int32_t)l_count;
 }
 
 int encoder_right(void) {
-	return r_count;
+	return (int32_t)r_count;
 }
 
 void encoder_reset(void) {

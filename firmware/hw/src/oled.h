@@ -16,6 +16,9 @@
   */
 uint8_t oled_init(void);
 
+/* 每发完一字节后可服务主循环的时序任务。 */
+void oled_set_poll(void (*poll)(void));
+
 /** @brief 把 gfx 的 1KB 显存按页刷到屏幕 */
 void oled_flush(void);
 
