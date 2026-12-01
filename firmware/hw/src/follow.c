@@ -563,7 +563,18 @@ void follow_tick(int ms) {
 	}
 
 	if (!centered) run.approach = 0;
-	side = abs_int(error) >= FORCE_TRIGGER ? (error < 0 ? -1 : 1) : 0;
+	/* 触发强纠偏：只要最外侧任一路压线就转（平均位置 error 会被两路压线摊薄到 ±50，
+	 * 达不到原来的 100 门槛，导致拐角里一直走小弯） */
+	side = 0;
+	if (bits & 1) {
+		side = -1;          /* 最左压线 → 线在左 → 左转 */
+	}
+	else if (bits & 16) {
+		side = 1;           /* 最右压线 → 右转 */
+	}
+	else if (abs_int(error) >= 150) {
+		side = error < 0 ? -1 : 1;
+	}
 	if (side) {
 		run.edge = side;
 		run.edge_at = now;
