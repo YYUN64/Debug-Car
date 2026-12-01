@@ -296,8 +296,10 @@ void follow_tick(int ms) {
 		int s4 = m & 8;
 		int s5 = m & 16;
 
-		/* --- 十字：连续 3 帧全黑才确认（15ms 去抖） --- */
-		if (cnt >= 4) {
+		/* --- 十字：最左、最右【同时】压线才算。
+		 *   十字的垂直线横跨整个阵列 → 1、5 都黑；
+		 *   六边形挂接点是两条腿分开 → 最外侧不会同时黑，留给转向规则处理。 --- */
+		if (s1 && s5) {
 			cross_run++;
 		}
 		else {
@@ -329,7 +331,7 @@ void follow_tick(int ms) {
 			}
 		}
 
-		if (cross_pass == 1 || cnt >= 4) {
+		if (cross_pass == 1 || (s1 && s5)) {
 			/* 十字内部 / 进出过渡：一律直行，禁止拐弯判定 */
 			last_left = 0;
 			last_right = 0;
