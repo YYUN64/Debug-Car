@@ -30,7 +30,12 @@
 #define ENC_K                 1       /* 编码器阻尼系数 */
 #define ENC_MAX               80      /* 编码器纠偏量上限 */
 
-#define TRACK_TRIM_PCT       10       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
+#define TRACK_TRIM_PCT       10
+
+#define TRACK_ARC_INNER       40      /* 强弧线：内轮仍向前，不停车 */
+#define TRACK_ARC_OUTER      420
+#define TRACK_ARC_MS         260      /* 一次强弧持续多久 */
+#define TRACK_ARC_COOL_MS    150      /* 两次强弧之间歇多久 */       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
@@ -85,6 +90,9 @@ static int right_run = 0;     /* 连续 345 帧数 */
 static int pivot_ms = 0;      /* 定时自转剩余 */
 static int pivot_dir = 0;
 static uint32_t pivot_cool = 0;   /* 自转结束后这段时间内不许再转 */
+static int arc_ms = 0;            /* 强弧线剩余时间 */
+static int arc_dir = 0;           /* 强弧线方向：-1 左，+1 右 */
+static uint32_t arc_cool = 0;
 static int armed = 0;        /* 已经离开起终点，下次遇到十字才算到达 */
 static int clear_cnt = 0;
 static uint32_t lap_start = 0;
@@ -185,6 +193,8 @@ void follow_start(void) {
 	right_run = 0;
 	pivot_ms = 0;
 	pivot_cool = 0;
+	arc_ms = 0;
+	arc_cool = 0;
 	armed = 0;
 	clear_cnt = 0;
 	lap_ms = 0;
@@ -243,6 +253,16 @@ void follow_tick(int ms) {
 
 	if (ring_cool > 0) {
 		ring_cool -= ms;
+	}
+
+	/* ---------- 强弧线：内轮 40 外轮 420，边走边拐 ---------- */
+	if (arc_ms > 0) {
+		arc_ms -= ms;
+		if (arc_ms <= 0) arc_cool = millis() + TRACK_ARC_COOL_MS;
+		if (arc_dir < 0) motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
+		else             motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
+		dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
+		return;
 	}
 
 	/* ---------- 定时自转（直角用） ---------- */
@@ -352,6 +372,22 @@ void follow_tick(int ms) {
 			last_right = 0;
 			motor_set(160, 160);
 			dbg_line(4, pos, 160, 160);
+			return;
+		}
+
+		/* --- 123 / 345：强弧线过弯（内轮仍向前，所以不会原地转圈） --- */
+		if (s1 && s2 && s3 && !s5 && millis() >= arc_cool) {
+			arc_dir = -1;
+			arc_ms = TRACK_ARC_MS;
+			motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
+			dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
+			return;
+		}
+		if (s3 && s4 && s5 && !s1 && millis() >= arc_cool) {
+			arc_dir = 1;
+			arc_ms = TRACK_ARC_MS;
+			motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
+			dbg_line(1, pos, TRACK_ARC_OUTER, TRACK_ARC_INNER);
 			return;
 		}
 
