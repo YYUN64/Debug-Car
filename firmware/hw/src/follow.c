@@ -44,7 +44,7 @@
 #define FORCE_REJOIN_MS           6
 #define FORCE_OUTER_PWM         280
 #define FORCE_INNER_PWM          85
-#define FORCE_MAX_DEG           150
+#define FORCE_MAX_DEG           110
 #define FORCE_MAX_MS           1200
 
 #define GAP_WHITE_MS             12
