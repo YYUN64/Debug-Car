@@ -249,11 +249,18 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	/* ---------- 丢线：一直找，不自动停（终点不在断线处） ---------- */
+	/* ---------- 丢线：先直行跨断口，再找，最后倒车；不自动停 ---------- */
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if ((lost_ms % 800) < 400) {
+		if (lost_ms < 500) {
+			/* 断路/缝隙：保持方向直着冲过去，线在对面 */
+			last_left = 0;
+			last_right = 0;
+			motor_set(180, 180);
+		}
+		else if (lost_ms < 800) {
+			/* 还没找到：按最后方向原地转 */
 			if (turn_dir > 0) {
 				pivot(1);
 			}
@@ -264,11 +271,16 @@ void follow_tick(int ms) {
 				motor_stop();
 			}
 		}
-		else {
-			motor_set(-220, -220);
+		else if (lost_ms < 1200) {
+			/* 冲过头了：倒一段 */
+			motor_set(-200, -200);
 			last_left = 0;
 			last_right = 0;
 		}
+		else {
+			lost_ms = 0;   /* 循环重来，不停车 */
+		}
+
 		dbg_line(3, pos, -1, -1);
 		return;
 	}
