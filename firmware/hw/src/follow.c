@@ -47,6 +47,8 @@
 #define RING_LAP_COUNTS       23000   /* 一圈的编码器计数（日志标定；0=关） */
 #define RING_COOLDOWN_MS      1500    /* 出环后多久不再认岔口 */
 
+#define CROSS_STOP_COUNT      5       /* 第几次十字停车（终点） */
+
 static int running = 0;
 static int last_pos = 0;
 static int lost_ms = 0;
@@ -66,13 +68,18 @@ static int ring_state = 0;
 static int ring_turn_ms = 0;
 static int ring_turn_dir = 0;
 static int ring_cool = 0;
-static int ring_l0 = 0;
-static int ring_r0 = 0;
 
 static int dbg_ms = 0;
 
 /* 起终点（十字）与圈时 */
 static int finished = 0;
+static int cross_count = 0;   /* 已经过了几个十字 */
+static int cross_run = 0;     /* 连续多少帧 5 路全黑（去抖） */
+static int cross_pass = 0;    /* 正在通过十字，锁存 */
+static int left_run = 0;      /* 连续 123 帧数 */
+static int right_run = 0;     /* 连续 345 帧数 */
+static int pivot_ms = 0;      /* 定时自转剩余 */
+static int pivot_dir = 0;
 static int armed = 0;        /* 已经离开起终点，下次遇到十字才算到达 */
 static int clear_cnt = 0;
 static uint32_t lap_start = 0;
@@ -148,16 +155,6 @@ static void ring_turn(int dir) {
 	last_right = 0;
 }
 
-static int ring_distance(void) {
-	int dl = encoder_left() - ring_l0;
-	int dr = encoder_right() - ring_r0;
-
-	if (dl < 0) dl = -dl;
-	if (dr < 0) dr = -dr;
-
-	return dl + dr;
-}
-
 void follow_start(void) {
 	running = 1;
 #if ENC_ASSIST
@@ -176,6 +173,12 @@ void follow_start(void) {
 	ring_cool = 0;
 	dbg_ms = 0;
 	finished = 0;
+	cross_count = 0;
+	cross_run = 0;
+	cross_pass = 0;
+	left_run = 0;
+	right_run = 0;
+	pivot_ms = 0;
 	armed = 0;
 	clear_cnt = 0;
 	lap_ms = 0;
@@ -230,28 +233,18 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	/* 离开起终点（连续 10 次不到 4 路压线）后才允许判“到达” */
-	if (cnt <= 2) {
-		clear_cnt++;
-		if (clear_cnt >= 10) {
-			armed = 1;
-		}
-	}
-	else {
-		clear_cnt = 0;
-	}
 
-	/* 回到起终点：十字（>=4 路压线）且已经离开过 */
-	if (armed == 1 && cnt >= 4) {
-		motor_stop();
-		lap_ms = millis() - lap_start;
-		finished = 1;
-		beep(300);             /* 到达提示 */
-		return;
-	}
 
 	if (ring_cool > 0) {
 		ring_cool -= ms;
+	}
+
+	/* ---------- 定时自转（直角用） ---------- */
+	if (pivot_ms > 0) {
+		pivot_ms -= ms;
+		pivot(pivot_dir);
+		dbg_line(1, pos, 0, 0);
+		return;
 	}
 
 	/* ---------- 环岛拐弯中 ---------- */
@@ -285,56 +278,112 @@ void follow_tick(int ms) {
 
 	lost_ms = 0;
 
-	/* ---------- 四岔口 / 六边形挂接点 ---------- */
-	if (cnt >= 4 && RING_ENABLE == 1) {
-		/* 进环：第一次遇到岔口 */
-		if (ring_state == 0 && ring_cool == 0) {
-			ring_state = 1;
-			ring_l0 = encoder_left();
-			ring_r0 = encoder_right();
-			ring_turn_ms = RING_ENTER_MS;
-			ring_turn_dir = RING_SIDE;
-			dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
-			return;
+	/* ---------- 按【图案】判定（车主给的规则 + Codex 建议的去抖） ----------
+	 *   12345 = 最左…最右，压黑线为 1
+	 *   5 路全黑（连续 3 帧） → 十字：直行计数，第 CROSS_STOP_COUNT 次停车
+	 *   123 / 345 连续 3 帧    → 直角：定时自转 450ms
+	 *   1、5 黑                → 大拐弯：定时自转，方向看 2/4，没有就沿用上次偏向
+	 *   234 黑                 → 小拐弯：方向沿用上次偏向
+	 *   其它                   → PD 循迹
+	 */
+	{
+		int m = track_mask();
+		int s1 = m & 1;
+		int s2 = m & 2;
+		int s3 = m & 4;
+		int s4 = m & 8;
+		int s5 = m & 16;
+
+		/* --- 十字：连续 3 帧全黑才确认（15ms 去抖） --- */
+		if (cnt >= 5) {
+			cross_run++;
+		}
+		else {
+			cross_run = 0;
 		}
 
-		/* 出环：已经绕够一圈里程 */
-		if (ring_state == 1 && RING_LAP_COUNTS > 0 && ring_distance() >= RING_LAP_COUNTS) {
-			ring_state = 0;
-			ring_cool = RING_COOLDOWN_MS;
-			ring_turn_ms = RING_EXIT_MS;
-			ring_turn_dir = RING_SIDE;   /* 进出同侧 */
-			dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
-			return;
-		}
+		if (cross_run >= 3 && cross_pass == 0) {
+			cross_pass = 1;
+			cross_count++;
 
-		/* 其它宽黑：按【最外侧两路】判断是拐弯还是十字。
-		 *   ｜ 最左黑、最右白 → 线往左走 → 左拐
-		 *   ｜ 最右黑、最左白 → 线往右走 → 右拐
-		 *   ｜ 两边都黑       → 正对着十字 → 直行
-		 *   ｜ 两边都白       → 中线附近，直行
-		 */
-		last_left = 0;
-		last_right = 0;
-		{
-			int m = track_mask();
-			int lb = m & 1;      /* 最左 */
-			int rb = m & 16;     /* 最右 */
-
-			if (lb != 0 && rb == 0) {
-				motor_set(80, 220);          /* 左拐 */
-				dbg_line(4, pos, 80, 220);
+			if (cross_count >= CROSS_STOP_COUNT) {
+				motor_stop();
+				lap_ms = millis() - lap_start;
+				finished = 1;
+				beep(300);
+				return;
 			}
-			else if (rb != 0 && lb == 0) {
-				motor_set(220, 80);          /* 右拐 */
-				dbg_line(4, pos, 220, 80);
+		}
+
+		if (cnt >= 4) {
+			/* 十字内部 / 刚进去：直行通过，不走别的判定 */
+			last_left = 0;
+			last_right = 0;
+			motor_set(160, 160);
+			dbg_line(4, pos, 160, 160);
+			return;
+		}
+
+		/* 离开十字：连续几帧是窄线才解锁 */
+		if (cnt <= 2) {
+			cross_run = 0;
+			if (cross_pass == 1) {
+				clear_cnt++;
+				if (clear_cnt >= 10) {
+					cross_pass = 0;
+					clear_cnt = 0;
+				}
+			}
+		}
+
+		/* --- 直角候选：123 或 345 连续 3 帧 --- */
+		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
+		if (s3 && s4 && s5 && !s1) right_run++; else right_run = 0;
+
+		if (left_run >= 3) {
+			left_run = 0;
+			pivot_ms = 450;
+			pivot_dir = -1;
+			pivot(-1);
+			dbg_line(1, pos, 0, 0);
+			return;
+		}
+		if (right_run >= 3) {
+			right_run = 0;
+			pivot_ms = 450;
+			pivot_dir = 1;
+			pivot(1);
+			dbg_line(1, pos, 0, 0);
+			return;
+		}
+
+		/* --- 1、5 同时黑：大拐弯 --- */
+		if (s1 && s5) {
+			int dir = 0;
+			if (s2 && !s4)      dir = -1;
+			else if (s4 && !s2) dir = 1;
+			else if (turn_dir != 0) dir = turn_dir;
+
+			if (dir != 0) {
+				pivot_ms = 450;
+				pivot_dir = dir;
+				pivot(dir);
 			}
 			else {
-				motor_set(160, 160);         /* 十字 / 中线：直行 */
-				dbg_line(4, pos, 160, 160);
+				motor_set(160, 160);   /* 没方向依据：先直探 */
 			}
+			dbg_line(1, pos, 0, 0);
+			return;
 		}
-		return;
+
+		/* --- 234 暗：小拐弯，方向沿用上次偏向 --- */
+		if (s2 && s3 && s4) {
+			if (turn_dir < 0)      motor_set(120, 260);
+			else if (turn_dir > 0) motor_set(260, 120);
+			else                   motor_set(200, 200);
+			dbg_line(4, pos, 200, 200);
+			return;
+		}
 	}
 
 	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记） */
