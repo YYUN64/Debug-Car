@@ -264,7 +264,7 @@ static int route_step(uint32_t now, int bits, int centered, int continuous) {
 		if (confirm_fork(now, armed && exit_fork ? side : 0, continuous)) {
 			route_enter(SELECT_EXIT, now);
 			enter(LINE, now);
-			turn(-route.entry_side, FORCE_INNER_PWM, FORCE_OUTER_PWM);
+			turn(-route.entry_side, 0, TRACK_BASE_PWM);
 			return 1;
 		}
 		if (exit_fork) {
@@ -282,7 +282,7 @@ static int route_step(uint32_t now, int bits, int centered, int continuous) {
 		               centered && now - run.center_at >= FORCE_REJOIN_MS;
 
 		if (within_limit && !rejoined) {
-			turn(-route.entry_side, FORCE_INNER_PWM, FORCE_OUTER_PWM);
+			turn(-route.entry_side, 0, TRACK_BASE_PWM);
 			return 1;
 		}
 		route.clear_ms = within_limit ? RING_EXIT_CLEAR_MS : RECOVER_STRAIGHT_MS;
@@ -404,7 +404,7 @@ static void start_force(uint32_t now, int dir) {
 	run.edge = dir;
 	run.edge_at = now;
 	run.approach = 0;
-	turn(dir, FORCE_INNER_PWM, FORCE_OUTER_PWM);
+	turn(dir, 0, TRACK_BASE_PWM);
 }
 
 static void start_gap(uint32_t now) {
@@ -435,7 +435,7 @@ static void recover(uint32_t now, int bits, int error, int centered) {
 		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) || now - run.state_at >= FORCE_MAX_MS)
 			resume_straight(now);   /* 强纠偏到限：摆完直接直走 */
 		else if (centered) drive(TRACK_MIN_PWM, TRACK_MIN_PWM);
-		else turn(run.direction, FORCE_INNER_PWM, FORCE_OUTER_PWM);
+		else turn(run.direction, 0, TRACK_BASE_PWM);
 		return;
 	}
 	if (run.phase == GAP_CROSS) {
