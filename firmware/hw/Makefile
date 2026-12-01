@@ -22,8 +22,17 @@ LANG ?= zh
 # 环岛出岛逻辑开关：make PORT_RING=1 编译带出岛判定的版本
 PORT_RING ?= 0
 
+# 安全模式：只编 main_safe + startup，不驱动任何引脚（排查发热用）
+SAFE ?= 0
+
+ifeq ($(SAFE),1)
+SRCS := src/main_safe.c src/startup.c
+MENU_OBJS :=
+else
 SRCS := src/main.c src/startup.c src/hw.c src/stub.c src/motor.c src/track.c \
         src/follow.c src/usart.c src/encoder.c src/oled.c src/menu_board.c
+MENU_OBJS := build/menu.o build/action.o build/id.o
+endif
 
 ifeq ($(LANG),en)
 SRCS += src/gfx.c src/font5x7.c
@@ -39,8 +48,7 @@ CFLAGS  := -DPORT_RING=$(PORT_RING) -mcpu=cortex-m3 -mthumb -O2 -g3 -Wall -Wextr
 LDFLAGS := -T linker.ld -nostdlib -Wl,--gc-sections \
            -Wl,-Map=build/$(NAME).map -Wl,--print-memory-usage
 
-OBJS   := $(patsubst src/%.c,build/%.o,$(SRCS)) \
-          build/menu.o build/action.o build/id.o
+OBJS   := $(patsubst src/%.c,build/%.o,$(SRCS)) $(MENU_OBJS)
 TARGET := $(NAME).elf
 
 all: $(TARGET) $(NAME).hex $(NAME).bin
