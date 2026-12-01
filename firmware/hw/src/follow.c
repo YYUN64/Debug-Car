@@ -20,9 +20,9 @@
 #define CROSS_STOP_COUNT          5
 
 /* 需实车标定：每轮每米计数，右轮归一到左轮尺度后测每 100° 的差分。 */
-#define ENC_LEFT_PER_M         6900
-#define ENC_RIGHT_PER_M        6900
-#define ENC_DIFF_PER_100_DEG   1740
+#define ENC_LEFT_PER_M        13800
+#define ENC_RIGHT_PER_M       13800
+#define ENC_DIFF_PER_100_DEG   3480
 #define DIST_MM(mm) ((mm) * (2 * ENC_LEFT_PER_M) / 1000)
 #define YAW_DEG(deg) ((deg) * ENC_DIFF_PER_100_DEG / 100)
 
