@@ -17,6 +17,8 @@
 #include "motor.h"
 #include "track.h"
 #include "follow.h"
+#include "usart.h"
+#include "encoder.h"
 
 int main(void) {
 	uint32_t now;
@@ -24,19 +26,37 @@ int main(void) {
 	uint32_t last_tick = 0;
 	uint32_t last_follow = 0;
 	uint32_t last_run_draw = 0;
+	uint32_t last_enc = 0;
+	uint32_t last_hb = 0;
 	int key;
 	int led1_now = -1;
 	int led2_now = -1;
 
 	hw_init();      /* 时钟 / 引脚 / SysTick 1ms */
+	uart_init();    /* 调试串口 115200（PA9=TX） */
+	uart_puts("boot\r\n");
 	oled_init();    /* 软件 I2C + SSD1306 */
 	motor_init();   /* TB6612 + TIM1 PWM */
 	track_init();   /* 五路灰度 */
+	encoder_init(); /* 左右轮编码器 */
 	menu_init();
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {
 		now = millis();
+
+		/* 编码器 1ms 轮询一次（太快会把导线毛刺也数进去） */
+		if (now - last_enc >= 1) {
+			last_enc = now;
+			encoder_update();
+		}
+
+		/* 没在跑车时每秒一个心跳，确认串口通 */
+		if (follow_running() == 0 && now - last_hb >= 1000) {
+			last_hb = now;
+			uart_puts("hb\r\n");
+		}
+
 
 		/* 每 5ms 扫一次键（两键：NEXT / CONFIRM，长按 CONFIRM = 返回） */
 		if (now - last_scan >= 5) {

@@ -20,7 +20,7 @@ SIZE    := $(TOOLCHAIN)size
 LANG ?= zh
 
 SRCS := src/main.c src/startup.c src/hw.c src/stub.c src/motor.c src/track.c \
-        src/follow.c src/oled.c src/menu_board.c
+        src/follow.c src/usart.c src/encoder.c src/oled.c src/menu_board.c
 
 ifeq ($(LANG),en)
 SRCS += src/gfx.c src/font5x7.c

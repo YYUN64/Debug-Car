@@ -1,21 +1,22 @@
 /**
   ******************************************************************************
   * @file    follow.c
-  * @brief   五路灰度循迹：正常差速 + 直角原地转 + 丢线找回
+  * @brief   五路灰度循迹：正常差速 + 直角原地转 + 丢线找回 + 环岛（里程出环）
   *
-  * 赛道：2400 × 3200 mm，线宽 18 mm，最小弯 R300，有 120°/135°/180°，
-  * 还有直角（90°）。直角用差速画弧是过不去的，必须让内侧轮反转、原地转。
+  * 基准版本：e582650（实测除六边形外全部稳定），本文件只在它上面加了两件事：
+  *   1) 环岛状态机：第一次遇到四岔口（cnt>=4）拐进去；进环后累计编码器里程，
+  *      走够 RING_LAP_COUNTS 就在下一个宽黑处拐出来；
+  *   2) 调试日志多 cnt / lc / rc / ring 四列，方便标定里程。
   *
-  * 三种状态：
-  *   1) 正常：|pos| < 30，PD 差速 + 转弯降速 + 斜率限制；
-  *   2) 直角：|pos| >= 30（只剩最外侧一路压线）→ 原地转（外轮正转、内轮反转）；
-  *   3) 丢线：300ms 内按最后方向继续转着找线，超过 300ms 停车。
+  * 其余参数、直角逻辑、丢线逻辑与 e582650 完全一致。
   ******************************************************************************
   */
 
 #include "follow.h"
 #include "motor.h"
 #include "track.h"
+#include "usart.h"
+#include "encoder.h"
 
 #define TRACK_BASE_SPEED      180     /* 直道基础速度（PWM 满量程 999） */
 #define TRACK_MIN_SPEED       120     /* 满舵时的基础速度 */
@@ -31,8 +32,17 @@
 #define TRACK_PIVOT_OUTER     340     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     200     /* 原地转：内轮反转的力度 */
 
-#define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 300ms */
+#define TRACK_LOST_SEARCH_MS  600     /* 丢线后最多找 */
 #define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
+
+/* ---------------- 环岛（六边形） ---------------- */
+#define RING_SIDE             1       /* 进环往哪边拐：1=右, -1=左 */
+#define RING_ENTER_MS         450     /* 进环拐多久 */
+#define RING_EXIT_MS          500     /* 出环拐多久 */
+#define RING_TURN_OUTER       220     /* 环岛拐弯：外轮 */
+#define RING_TURN_INNER       80      /* 环岛拐弯：内轮 */
+#define RING_LAP_COUNTS       23000   /* 一圈的编码器计数（日志标定；0=关） */
+#define RING_COOLDOWN_MS      1500    /* 出环后多久不再认岔口 */
 
 static int running = 0;
 static int last_pos = 0;
@@ -40,12 +50,49 @@ static int lost_ms = 0;
 static int last_left = 0;
 static int last_right = 0;
 static int pivoting = 0;
-static int turn_dir = 0;   /* 最后一次明确偏转的方向，扛过“全黑”那一下 */
+static int turn_dir = 0;
+
+static int ring_state = 0;
+static int ring_turn_ms = 0;
+static int ring_turn_dir = 0;
+static int ring_cool = 0;
+static int ring_l0 = 0;
+static int ring_r0 = 0;
+
+static int dbg_ms = 0;
 
 static int slew(int now, int target, int step) {
 	if (target > now + step) return now + step;
 	if (target < now - step) return now - step;
 	return target;
+}
+
+static void dbg_line(int st, int pos, int l, int r) {
+	dbg_ms += 5;
+	if (dbg_ms < 50) {
+		return;
+	}
+	dbg_ms = 0;
+
+	uart_put_int(track_mask());
+	uart_putc(',');
+	uart_put_int(pos);
+	uart_putc(',');
+	uart_put_int(st);
+	uart_putc(',');
+	uart_put_int(l);
+	uart_putc(',');
+	uart_put_int(r);
+	uart_putc(',');
+	uart_put_int(track_count());
+	uart_putc(',');
+	uart_put_int(encoder_left());
+	uart_putc(',');
+	uart_put_int(encoder_right());
+	uart_putc(',');
+	uart_put_int(ring_state);
+	uart_putc('\r');
+	uart_putc('\n');
 }
 
 /* 原地转：dir > 0 往右转（左轮前进、右轮后退） */
@@ -60,6 +107,28 @@ static void pivot(int dir) {
 	last_right = 0;
 }
 
+/* 环岛缓拐：dir > 0 往右 */
+static void ring_turn(int dir) {
+	if (dir > 0) {
+		motor_set(RING_TURN_OUTER, RING_TURN_INNER);
+	}
+	else {
+		motor_set(RING_TURN_INNER, RING_TURN_OUTER);
+	}
+	last_left = 0;
+	last_right = 0;
+}
+
+static int ring_distance(void) {
+	int dl = encoder_left() - ring_l0;
+	int dr = encoder_right() - ring_r0;
+
+	if (dl < 0) dl = -dl;
+	if (dr < 0) dr = -dr;
+
+	return dl + dr;
+}
+
 void follow_start(void) {
 	running = 1;
 	last_pos = 0;
@@ -68,6 +137,12 @@ void follow_start(void) {
 	last_right = 0;
 	pivoting = 0;
 	turn_dir = 0;
+	ring_state = 0;
+	ring_turn_ms = 0;
+	ring_turn_dir = 0;
+	ring_cool = 0;
+	dbg_ms = 0;
+	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring\r\n");
 	motor_stop();
 }
 
@@ -82,6 +157,7 @@ int follow_running(void) {
 
 void follow_tick(int ms) {
 	int pos;
+	int cnt;
 	int steer;
 	int base;
 	int speed;
@@ -93,6 +169,19 @@ void follow_tick(int ms) {
 	}
 
 	pos = track_position();
+	cnt = track_count();
+
+	if (ring_cool > 0) {
+		ring_cool -= ms;
+	}
+
+	/* ---------- 环岛拐弯中 ---------- */
+	if (ring_turn_ms > 0) {
+		ring_turn_ms -= ms;
+		ring_turn(ring_turn_dir);
+		dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
+		return;
+	}
 
 	/* ---------- 丢线：按最后方向找一下，找不到就停 ---------- */
 	if (pos == 99) {
@@ -103,10 +192,6 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		/* 找线分两段：
-		 *   0~250ms  按最后方向原地转（线在旁边时能扫到）；
-		 *   250~500ms 直线倒车（冲过头时线在后面）；
-		 *   之后停车。 */
 		if (lost_ms < 250) {
 			if (turn_dir > 0) {
 				pivot(1);
@@ -123,22 +208,44 @@ void follow_tick(int ms) {
 			last_left = 0;
 			last_right = 0;
 		}
+		dbg_line(3, pos, -1, -1);
 		return;
 	}
 
 	lost_ms = 0;
 
-	/* ---------- 全黑：十字路口 或 直角拐角 ----------
-	 * 5 路全黑时算不出方向，先直着慢慢过去（十字要直行），
-	 * 不要在这里把 turn_dir 清掉，否则出了黑块就不知道往哪转。 */
-	if (track_count() >= 4) {
+	/* ---------- 四岔口 / 六边形挂接点 ---------- */
+	if (cnt >= 4) {
+		/* 进环：第一次遇到岔口 */
+		if (ring_state == 0 && ring_cool == 0) {
+			ring_state = 1;
+			ring_l0 = encoder_left();
+			ring_r0 = encoder_right();
+			ring_turn_ms = RING_ENTER_MS;
+			ring_turn_dir = RING_SIDE;
+			dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
+			return;
+		}
+
+		/* 出环：已经绕够一圈里程 */
+		if (ring_state == 1 && RING_LAP_COUNTS > 0 && ring_distance() >= RING_LAP_COUNTS) {
+			ring_state = 0;
+			ring_cool = RING_COOLDOWN_MS;
+			ring_turn_ms = RING_EXIT_MS;
+			ring_turn_dir = RING_SIDE;   /* 进出同侧 */
+			dbg_line(2, pos, RING_TURN_OUTER, RING_TURN_INNER);
+			return;
+		}
+
+		/* 其它宽黑（环内顶点 / 十字）：直行通过 */
 		last_left = 0;
 		last_right = 0;
 		motor_set(160, 160);
+		dbg_line(4, pos, 160, 160);
 		return;
 	}
 
-	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记，避免中线抖动） */
+	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记） */
 	if (pos >= 15)  turn_dir = 1;
 	if (pos <= -15) turn_dir = -1;
 
@@ -151,6 +258,7 @@ void follow_tick(int ms) {
 		if (pos >= 0) pivot(1);
 		else          pivot(-1);
 		last_pos = pos;
+		dbg_line(1, pos, 0, 0);
 		return;
 	}
 
@@ -186,4 +294,5 @@ void follow_tick(int ms) {
 	last_right = right;
 
 	motor_set(left, right);
+	dbg_line(5, pos, left, right);   /* 5 = 在环里正常循迹（ring=1 时看这一列） */
 }
