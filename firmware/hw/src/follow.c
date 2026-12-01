@@ -310,6 +310,7 @@ void follow_tick(int ms) {
 
 		if (cross_run >= 3 && cross_pass == 0) {
 			cross_pass = 1;
+			clear_cnt = 0;
 			cross_count++;
 
 			if (cross_count >= CROSS_STOP_COUNT) {
@@ -321,6 +322,22 @@ void follow_tick(int ms) {
 			}
 		}
 
+		/* 解锁必须放在“通过中直接 return”之前，否则 cross_pass 永远清不掉，
+		 * 十字计数停在 1，车一直直行、永远不会在终点停。 */
+		if (cross_pass == 1) {
+			if (cnt <= 2) {
+				clear_cnt++;
+			}
+			else {
+				clear_cnt = 0;
+			}
+
+			if (clear_cnt >= 10) {
+				cross_pass = 0;
+				clear_cnt = 0;
+			}
+		}
+
 		/* 正在通过十字（含进出过渡帧）：一律直行，禁止任何拐弯判定。
 		 * 十字边缘会出现 123 / 345 / 234 之类的残影，不屏蔽就会误自转。 */
 		if (cross_pass == 1 || cnt >= 4 || (s2 && s3 && s4)) {
@@ -329,18 +346,6 @@ void follow_tick(int ms) {
 			motor_set(160, 160);
 			dbg_line(4, pos, 160, 160);
 			return;
-		}
-
-		/* 离开十字：连续几帧是窄线才解锁 */
-		if (cnt <= 2) {
-			cross_run = 0;
-			if (cross_pass == 1) {
-				clear_cnt++;
-				if (clear_cnt >= 10) {
-					cross_pass = 0;
-					clear_cnt = 0;
-				}
-			}
 		}
 
 		/* --- 直角候选：123 或 345 连续 3 帧 --- */
