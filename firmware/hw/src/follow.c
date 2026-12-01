@@ -127,8 +127,6 @@ static void dbg_line(int st, int pos, int l, int r) {
 	uart_put_int(encoder_right());
 	uart_putc(',');
 	uart_put_int(ring_state);
-	uart_putc(',');
-	uart_put_int(cross_count);
 	uart_putc('\r');
 	uart_putc('\n');
 }
@@ -187,7 +185,7 @@ void follow_start(void) {
 	lap_start = millis();
 	buzzer_init();
 	beep(120);                 /* 发车提示 */
-	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring,x\r\n");
+	uart_puts("mask,pos,st,l,r,cnt,lc,rc,ring\r\n");
 	motor_stop();
 }
 
@@ -230,42 +228,6 @@ void follow_tick(int ms) {
 	pos = track_position();
 	cnt = track_count();
 
-	/* ---------- 十字记账：每帧都做，全白帧也算“离开中” ---------- */
-	if (cnt >= 4) {
-		cross_run++;
-	}
-	else {
-		cross_run = 0;
-	}
-
-	if (cross_pass == 0 && cross_run >= 3) {
-		cross_pass = 1;
-		clear_cnt = 0;
-		cross_count++;
-
-		if (cross_count >= CROSS_STOP_COUNT) {
-			motor_stop();
-			lap_ms = millis() - lap_start;
-			finished = 1;
-			beep(300);
-			return;
-		}
-	}
-
-	if (cross_pass == 1) {
-		if (cnt <= 2) {
-			clear_cnt++;
-		}
-		else {
-			clear_cnt = 0;
-		}
-
-		if (clear_cnt >= 10) {
-			cross_pass = 0;
-			clear_cnt = 0;
-		}
-	}
-
 	if (finished == 1) {       /* 已到终点：停住 */
 		motor_stop();
 		return;
@@ -278,7 +240,7 @@ void follow_tick(int ms) {
 	}
 
 	/* ---------- 定时自转（直角用） ---------- */
-	if (pivot_ms > 0 && cross_pass == 0) {
+	if (pivot_ms > 0) {
 		pivot_ms -= ms;
 		pivot(pivot_dir);
 		dbg_line(1, pos, 0, 0);
@@ -307,10 +269,9 @@ void follow_tick(int ms) {
 			pivot(turn_dir);
 		}
 		else {
-			/* 不自动停车：保持直行慢慢找（终点/断口之后线会再出现） */
 			last_left = 150;
 			last_right = 150;
-			motor_set(150, 150);
+			motor_set(150, 150);   /* 不自动停：直行慢慢找线 */
 		}
 
 		dbg_line(3, pos, -1, -1);
@@ -334,6 +295,48 @@ void follow_tick(int ms) {
 		int s3 = m & 4;
 		int s4 = m & 8;
 		int s5 = m & 16;
+
+		/* --- 十字：连续 3 帧全黑才确认（15ms 去抖） --- */
+		if (cnt >= 4) {
+			cross_run++;
+		}
+		else {
+			cross_run = 0;
+		}
+
+		if (cross_run >= 3 && cross_pass == 0) {
+			cross_pass = 1;
+			cross_count++;
+
+			if (cross_count >= CROSS_STOP_COUNT) {
+				motor_stop();
+				lap_ms = millis() - lap_start;
+				finished = 1;
+				beep(300);
+				return;
+			}
+		}
+
+		/* 先解锁再直行（顺序反了 cross_pass 永远清不掉） */
+		if (cnt <= 2) {
+			cross_run = 0;
+			if (cross_pass == 1) {
+				clear_cnt++;
+				if (clear_cnt >= 10) {
+					cross_pass = 0;
+					clear_cnt = 0;
+				}
+			}
+		}
+
+		if (cross_pass == 1 || cnt >= 4) {
+			/* 十字内部 / 进出过渡：一律直行，禁止拐弯判定 */
+			last_left = 0;
+			last_right = 0;
+			motor_set(160, 160);
+			dbg_line(4, pos, 160, 160);
+			return;
+		}
 
 		/* --- 直角候选：123 或 345 连续 3 帧 --- */
 		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
