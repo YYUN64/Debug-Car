@@ -27,9 +27,9 @@
 #define YAW_DEG(deg) ((deg) * ENC_DIFF_PER_100_DEG / 100)
 
 /* 需实车标定：PWM 为本车 TIM1 的 0~999 尺度。 */
-#define TRACK_BASE_PWM          165
-#define TRACK_MIN_PWM            70
-#define TRACK_MAX_PWM           340
+#define TRACK_BASE_PWM          140
+#define TRACK_MIN_PWM            60
+#define TRACK_MAX_PWM           290
 #define TRACK_LEFT_TRIM_PCT       4
 #define TRACK_PID_SCALE        1000
 #define TRACK_PID_KP           1300
@@ -42,10 +42,10 @@
 #define FORCE_CONFIRM_MS          6
 #define FORCE_SHOULDER_MS        15
 #define FORCE_REJOIN_MS           6
-#define FORCE_OUTER_PWM         330
-#define FORCE_INNER_PWM         100
-#define FORCE_MAX_DEG           105
-#define FORCE_MAX_MS            750
+#define FORCE_OUTER_PWM         280
+#define FORCE_INNER_PWM          85
+#define FORCE_MAX_DEG           150
+#define FORCE_MAX_MS           1200
 
 #define GAP_WHITE_MS             12
 #define GAP_EDGE_MEMORY_MS      144
@@ -56,8 +56,8 @@
 #define GAP_ALIGN_DEG             3
 #define GAP_ALIGN_KP              8
 #define GAP_ALIGN_MIN_PWM       110
-#define GAP_STRAIGHT_PWM        130
-#define GAP_SCAN_PWM            140
+#define GAP_STRAIGHT_PWM        110
+#define GAP_SCAN_PWM            120
 #define GAP_HEADING_TRIM_MAX     65
 #define GAP_HEADING_KP            3
 #define GAP_SCAN_MAX_MS         900
