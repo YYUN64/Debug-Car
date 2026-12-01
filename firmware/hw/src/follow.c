@@ -23,6 +23,8 @@
 #define TRACK_STEER_MAX       200     /* 差速上限 */
 #define TRACK_SPEED_MAX       380     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
+#define TRACK_CURVE_POS       20      /* 急弯辅助的最小偏移（单侧内探头的位置）；调小会更早介入 */
+#define TRACK_CURVE_BRAKE_STEP 200    /* 急弯内轮每帧最多下降的 PWM；调大可更快收住内轮 */
 
 #define ENC_ASSIST            1       /* 1 = 开启编码器阻尼，0 = 关闭 */
 #define ENC_K                 1       /* 编码器阻尼系数 */
@@ -471,6 +473,10 @@ void follow_tick(int ms) {
 	left  = base + steer;
 	right = base - steer;
 
+	/* 明显偏向一侧时收住内轮，降低进弯速度并缩小转弯半径 */
+	if (pos <= -TRACK_CURVE_POS) left = 0;
+	if (pos >= TRACK_CURVE_POS)  right = 0;
+
 	if (left > TRACK_SPEED_MAX)  left = TRACK_SPEED_MAX;
 	if (left < 0)                left = 0;
 	if (right > TRACK_SPEED_MAX) right = TRACK_SPEED_MAX;
@@ -482,8 +488,8 @@ void follow_tick(int ms) {
 		if (left > TRACK_SPEED_MAX) left = TRACK_SPEED_MAX;
 	}
 
-	left  = slew(last_left, left, TRACK_SLEW_STEP);
-	right = slew(last_right, right, TRACK_SLEW_STEP);
+	left  = slew(last_left, left, pos <= -TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
+	right = slew(last_right, right, pos >= TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
 	last_left = left;
 	last_right = right;
 
