@@ -24,7 +24,7 @@
 #define TRACK_SPEED_MAX       380     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 
-#define ENC_ASSIST            0       /* 1 = 开启编码器阻尼，0 = 关闭 */
+#define ENC_ASSIST            1       /* 1 = 开启编码器阻尼，0 = 关闭 */
 #define ENC_K                 1       /* 编码器阻尼系数 */
 #define ENC_MAX               80      /* 编码器纠偏量上限 */
 
@@ -344,7 +344,7 @@ void follow_tick(int ms) {
 		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
 		if (s3 && s4 && s5 && !s1) right_run++; else right_run = 0;
 
-		if (left_run >= 3) {
+		if (left_run >= 5) {
 			left_run = 0;
 			pivot_ms = 450;
 			pivot_dir = -1;
@@ -352,7 +352,7 @@ void follow_tick(int ms) {
 			dbg_line(1, pos, 0, 0);
 			return;
 		}
-		if (right_run >= 3) {
+		if (right_run >= 5) {
 			right_run = 0;
 			pivot_ms = 450;
 			pivot_dir = 1;
