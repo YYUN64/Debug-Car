@@ -32,6 +32,7 @@
 #define TRACK_PIVOT_OUTER     320     /* 原地转：外轮 */
 #define TRACK_PIVOT_INNER     180     /* 原地转：内轮反转的力度 */
 
+#define RING_ENABLE           0       /* 0 = 不上环岛，遇到四岔口直行通过 */
 #define RING_SIDE             1       /* 分岔往哪边拐：1 = 右，-1 = 左；拐错方向就改这个 */
 #define RING_TURN_MS          350     /* 强制拐弯持续多久 */
 
@@ -39,6 +40,7 @@
 #define TRACK_LOST_STOP_MS    500     /* 超过就停车 */
 
 /* ---------------- 环岛（六边形） ---------------- */
+#define RING_ENABLE           0       /* 0 = 不上环岛，遇到四岔口直行通过 */
 #define RING_SIDE             1       /* 进环往哪边拐：1=右, -1=左 */
 #define RING_ENTER_MS         450     /* 进环拐多久 */
 #define RING_EXIT_MS          500     /* 出环拐多久 */
@@ -186,16 +188,11 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	/* ---------- 丢线：按最后方向找一下，找不到就停 ---------- */
+	/* ---------- 丢线：一直找，不自动停（终点不在断线处） ---------- */
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if (lost_ms >= TRACK_LOST_STOP_MS) {
-			follow_stop();
-			return;
-		}
-
-		if (lost_ms < 250) {
+		if ((lost_ms % 800) < 400) {
 			if (turn_dir > 0) {
 				pivot(1);
 			}
@@ -218,7 +215,7 @@ void follow_tick(int ms) {
 	lost_ms = 0;
 
 	/* ---------- 四岔口 / 六边形挂接点 ---------- */
-	if (cnt >= 4) {
+	if (cnt >= 4 && RING_ENABLE == 1) {
 		/* 进环：第一次遇到岔口 */
 		if (ring_state == 0 && ring_cool == 0) {
 			ring_state = 1;
