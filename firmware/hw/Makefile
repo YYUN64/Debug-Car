@@ -19,6 +19,9 @@ SIZE    := $(TOOLCHAIN)size
 # 字库二选一：gfx.c 和 gfx_zh.c 接口相同，不能同时编
 LANG ?= zh
 
+# 环岛出岛逻辑开关：make PORT_RING=1 编译带出岛判定的版本
+PORT_RING ?= 0
+
 SRCS := src/main.c src/startup.c src/hw.c src/stub.c src/motor.c src/track.c \
         src/follow.c src/usart.c src/encoder.c src/oled.c src/menu_board.c
 
@@ -30,7 +33,7 @@ endif
 
 NAME := menu_fw
 
-CFLAGS  := -mcpu=cortex-m3 -mthumb -O2 -g3 -Wall -Wextra -ffreestanding \
+CFLAGS  := -DPORT_RING=$(PORT_RING) -mcpu=cortex-m3 -mthumb -O2 -g3 -Wall -Wextra -ffreestanding \
            -fno-builtin -fno-tree-loop-distribute-patterns -std=gnu11 \
            -Isrc -I../menu
 LDFLAGS := -T linker.ld -nostdlib -Wl,--gc-sections \

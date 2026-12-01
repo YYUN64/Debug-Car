@@ -44,8 +44,9 @@
 #define FORCE_REJOIN_MS           6
 #define FORCE_OUTER_PWM         280
 #define FORCE_INNER_PWM          85
-#define FORCE_MAX_DEG           110
+#define FORCE_MAX_DEG            90
 #define FORCE_MAX_MS           1200
+#define RECOVER_STRAIGHT_MS      700
 
 #define GAP_WHITE_MS             12
 #define GAP_EDGE_MEMORY_MS      144
@@ -120,8 +121,9 @@ static void enter(FollowPhase phase, uint32_t now) {
 }
 
 static void resume_straight(uint32_t now) {
-	straight_until = now + 700;   /* 摆完直走 700ms，不再回头找 */
+	straight_until = now + RECOVER_STRAIGHT_MS;   /* 摆完直走 700ms，不再回头找 */
 	enter(LINE, now);
+	drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
 }
 
 
@@ -162,100 +164,148 @@ static void line_pid(int error) {
 }
 
 #if PORT_RING
-/* 六边形预留：需实车标定分岔图案、边长、转角和距离窗口。 */
-#define RING_HALF_DEG            30
-#define RING_CORNER_DEG          40
-#define RING_MIN_LEG_MM         239
-#define RING_MAX_LEG_MM         725
-#define RING_EXIT_WINDOW_MM     220
-#define RING_CLEAR_MM           141
-#define RING_BRANCH_MAX_MM      304
-#define RING_REARM_MM           130
-#define RING_BRANCH_MAX_MS     2000
-#define RING_LEG_MAX_MS       12000
-#define RING_CORNERS              5
+#define RING_A_EXIT_ARM_MS     11000   /* 大岛：进岛后多久开始允许出岛 */
+#define RING_B_EXIT_ARM_MS      7000   /* 小岛：先给估值，车主实测后再改 */
+#define RING_ENTRY_DEG            30
+#define RING_EXIT_MIN_DEG         16
+#define RING_EXIT_MAX_MS         300
+#define RING_EXIT_CLEAR_MS       120
+#define RING_COOLDOWN_MS         600
+#define RING_LOG_MS              100
 
 typedef enum {
-	FIND_ENTRY, SELECT_ENTRY, ON_HEXAGON, FIND_EXIT, SELECT_EXIT, ON_OUTER_LINE
+	FIND_ENTRY, SELECT_ENTRY, ON_RING, SELECT_EXIT, RING_CLEAR, RING_COOLDOWN
 } RoutePhase;
 
 static struct {
 	RoutePhase phase;
-	int side, corners, fork;
-	int32_t dist, yaw;
-	uint32_t since, fork_at;
+	int entry_side, fork, logged_fork;
+	uint32_t entered_at, exit_ms, since, fork_at, clear_ms, logged_at;
+	int32_t yaw;
+	RoutePhase logged_phase;
 } route;
 
 static int on_main_line(void) {
-	return route.phase == FIND_ENTRY || route.phase == ON_OUTER_LINE;
+	return route.phase == FIND_ENTRY || route.phase == RING_COOLDOWN;
 }
 
 static void route_enter(RoutePhase phase, uint32_t now) {
 	route.phase = phase;
-	route.dist = run.distance;
 	route.yaw = run.yaw;
 	route.since = now;
 	route.fork = 0;
 }
 
-static int route_step(uint32_t now, int bits, int centered) {
-	int32_t dist = run.distance - route.dist;
-	int32_t yaw = route.side * (run.yaw - route.yaw);
+static int fork_side(int bits) {
+	/* 中线连到单侧外探头。两侧同时出现时无法判定方向。 */
+	if ((bits & 29) == 28) return 1;
+	if ((bits & 23) == 7) return -1;
+	return 0;
+}
+
+static int confirm_fork(uint32_t now, int side, int continuous) {
+	if (!continuous || side != route.fork) {
+		route.fork = side;
+		route.fork_at = now;
+	}
+	return side && now - route.fork_at >= CROSS_CONFIRM_MS;
+}
+
+static void route_log(uint32_t now, int bits) {
+	int fork = fork_side(bits);
+	int in_ring = route.phase >= SELECT_ENTRY && route.phase <= SELECT_EXIT;
+	uint32_t elapsed = route.entry_side ? now - route.entered_at : 0;
+
+	if (route.phase == RING_CLEAR || route.phase == RING_COOLDOWN)
+		elapsed = route.exit_ms;
+	if (route.phase == route.logged_phase && fork == route.logged_fork &&
+	    now - route.logged_at < RING_LOG_MS) return;
+	route.logged_phase = route.phase;
+	route.logged_fork = fork;
+	route.logged_at = now;
+	uart_puts("ring,");
+	uart_put_int(in_ring);
+	uart_putc(',');
+	uart_put_int((int)elapsed);
+	uart_putc(',');
+	uart_put_int(route.entry_side);
+	uart_putc(',');
+	uart_put_int(bits);
+	uart_puts("\r\n");
+}
+
+static int route_step(uint32_t now, int bits, int centered, int continuous) {
+	int side = fork_side(bits);
+	int32_t yaw = run.yaw - route.yaw;
+	uint32_t elapsed = now - route.since;
 
 	switch (route.phase) {
-	case ON_OUTER_LINE:
-		if (dist >= DIST_MM(RING_REARM_MM) && centered) route_enter(FIND_ENTRY, now);
-		return 0;
-	case ON_HEXAGON:
-	case FIND_EXIT:
-		if (dist > DIST_MM(RING_MAX_LEG_MM) || now - route.since >= RING_LEG_MAX_MS) {
-			enter(LINE, now);
+	case FIND_ENTRY:
+		if (!confirm_fork(now, side, continuous && run.phase == LINE) ||
+		    run.phase != LINE) return 0;
+		route.entry_side = side;
+		route.entered_at = now;
+		route_enter(SELECT_ENTRY, now);
+		enter(LINE, now);
+		turn(side, TRACK_MIN_PWM, TRACK_BASE_PWM);
+		return 1;
+	case SELECT_ENTRY:
+		if (abs_int(yaw) < YAW_DEG(RING_ENTRY_DEG) && elapsed < FORCE_MAX_MS) {
+			turn(route.entry_side, TRACK_MIN_PWM, TRACK_BASE_PWM);
 			return 1;
 		}
-		if (route.phase == ON_HEXAGON) {
-			if (dist < DIST_MM(RING_MIN_LEG_MM)) route.yaw = run.yaw;
-			else if (yaw >= YAW_DEG(RING_CORNER_DEG) && centered) {
-				route.corners++;
-				route_enter(route.corners == RING_CORNERS ? FIND_EXIT : ON_HEXAGON, now);
-			}
-			return 0;
-		}
-		if (dist < DIST_MM(RING_EXIT_WINDOW_MM)) return 0;
-		/* 出环窗口打开后，沿用入口的连续分岔确认。 */
-		/* fall through */
-	case FIND_ENTRY: {
-		int side = bits == 28 ? -1 : bits == 7 ? 1 : 0;
-		if (side != route.fork) {
-			route.fork = side;
-			route.fork_at = now;
-		}
-		if (!side || now - route.fork_at < CROSS_CONFIRM_MS || run.phase != LINE) return 0;
-		if (route.phase == FIND_ENTRY) {
-			route.side = side;
-			route.corners = 0;
-			route_enter(SELECT_ENTRY, now);
-		} else {
+		route_enter(ON_RING, now);
+		return 0;
+	case ON_RING: {
+		uint32_t arm_ms = route.entry_side > 0 ? RING_A_EXIT_ARM_MS : RING_B_EXIT_ARM_MS;
+		int exit_fork = side == -route.entry_side;
+		int armed = now - route.entered_at >= arm_ms;
+
+		if (confirm_fork(now, armed && exit_fork ? side : 0, continuous)) {
 			route_enter(SELECT_EXIT, now);
+			enter(LINE, now);
+			turn(-route.entry_side, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
+			return 1;
 		}
-		enter(LINE, now);
-		turn(route.side, TRACK_MIN_PWM, TRACK_BASE_PWM);
+		if (exit_fork) {
+			/* 等待确认或继续绕行时，保持循迹主线方向。 */
+			enter(LINE, now);
+			drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+			return 1;
+		}
+		return 0;
+	}
+	case SELECT_EXIT: {
+		int within_limit = elapsed < RING_EXIT_MAX_MS &&
+		                   abs_int(yaw) < YAW_DEG(FORCE_MAX_DEG);
+		int rejoined = -route.entry_side * yaw >= YAW_DEG(RING_EXIT_MIN_DEG) &&
+		               centered && now - run.center_at >= FORCE_REJOIN_MS;
+
+		if (within_limit && !rejoined) {
+			turn(-route.entry_side, -FORCE_INNER_PWM, FORCE_OUTER_PWM);
+			return 1;
+		}
+		route.clear_ms = within_limit ? RING_EXIT_CLEAR_MS : RECOVER_STRAIGHT_MS;
+		route.exit_ms = now - route.entered_at;
+		route_enter(RING_CLEAR, now);
+		run.edge = 0;
+		run.approach = 0;
+		drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
 		return 1;
 	}
-	case SELECT_ENTRY:
-	case SELECT_EXIT:
-		if (dist >= DIST_MM(RING_CLEAR_MM) && centered && yaw >= YAW_DEG(RING_HALF_DEG)) {
-			route_enter(route.phase == SELECT_EXIT ? ON_OUTER_LINE : ON_HEXAGON, now);
-			return 0;
-		}
-		if (abs_int(yaw) >= YAW_DEG(FORCE_MAX_DEG) ||
-		    dist >= DIST_MM(RING_BRANCH_MAX_MM) || now - route.since >= RING_BRANCH_MAX_MS) {
-			enter(LINE, now);
-		} else if (yaw < YAW_DEG(RING_HALF_DEG)) {
-			turn(route.side, TRACK_MIN_PWM, TRACK_BASE_PWM);
-		} else {
+	case RING_CLEAR:
+		if (elapsed < route.clear_ms) {
 			drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+			return 1;
 		}
-		return 1;
+		route_enter(RING_COOLDOWN, now);
+		return 0;
+	case RING_COOLDOWN:
+		if (elapsed >= RING_COOLDOWN_MS) {
+			route.entry_side = 0;
+			route_enter(FIND_ENTRY, now);
+		}
+		return 0;
 	}
 	return 0;
 }
@@ -270,16 +320,23 @@ void follow_start(void) {
 	unsigned int i;
 
 	for (i = 0; i < sizeof(run); i++) bytes[i] = 0;
+	straight_until = 0;
 	run.start = millis();
 	run.start_left = run.prev_left = (uint32_t)encoder_left();
 	run.start_right = run.prev_right = (uint32_t)encoder_right();
 #if PORT_RING
-	route.corners = 0;
+	route.entry_side = 0;
+	route.logged_phase = FIND_ENTRY;
+	route.logged_fork = 0;
+	route.logged_at = run.start;
 	route_enter(FIND_ENTRY, run.start);
 #endif
 	motor_stop();
 	run.running = 1;
 	uart_puts("follow,start\r\n");
+#if PORT_RING
+	uart_puts("type,ring,ring_ms,entry_side,mask\r\n");
+#endif
 }
 
 void follow_stop(void) {
@@ -438,6 +495,9 @@ void follow_tick(int ms) {
 	int bits, count = 0, sum = 0;
 	int wide, narrow, centered, error, side, control, i;
 	int continuous;
+#if PORT_RING
+	int route_driving;
+#endif
 
 	/* 兼容现有入口。以实测时钟计时，漏采时不补造灰度帧。 */
 	(void)ms;
@@ -464,11 +524,10 @@ void follow_tick(int ms) {
 	if (!run.sampled && wide) run.cross_locked = 1;
 
 	control = !run.sampled || now - run.controlled >= FOLLOW_CONTROL_MS;
-	if (control) {
-		sample_encoder(continuous && centered && run.was_center &&
-		               run.phase == LINE && !run.cross_active && on_main_line());
-		run.controlled = now;
-	}
+	/* 每个观测拍都更新转角，保持 PID 的控制周期独立。 */
+	sample_encoder(continuous && centered && run.was_center &&
+	               run.phase == LINE && !run.cross_active && on_main_line());
+	if (control) run.controlled = now;
 	run.sampled = 1;
 	run.observed = now;
 	run.was_wide = wide;
@@ -476,17 +535,22 @@ void follow_tick(int ms) {
 	run.was_center = centered;
 	run.was_white = !bits;
 
-	if (on_main_line() && cross_step(now, wide, narrow)) return;
-
-	/* 摆完的直走窗口：两轮同速，先把车带离干扰区 */
-	if (straight_until != 0 && now < straight_until) {
+	/* 摆完的直走窗口先把车带离干扰区。 */
+	if (straight_until != 0 && (int32_t)(straight_until - now) > 0) {
 		drive(TRACK_BASE_PWM, TRACK_BASE_PWM);
+#if PORT_RING
+		route.fork = 0;
+		route_log(now, bits);
+#endif
 		return;
 	}
 	straight_until = 0;
 #if PORT_RING
-	if (route_step(now, bits, centered)) return;
+	route_driving = route_step(now, bits, centered, continuous);
+	route_log(now, bits);
+	if (route_driving) return;
 #endif
+	if (on_main_line() && cross_step(now, wide, narrow)) return;
 
 	if (run.phase != LINE) {
 		recover(now, bits, error, centered);
