@@ -230,6 +230,42 @@ void follow_tick(int ms) {
 	pos = track_position();
 	cnt = track_count();
 
+	/* ---------- 十字记账：每帧都做，全白帧也算“离开中” ---------- */
+	if (cnt >= 4) {
+		cross_run++;
+	}
+	else {
+		cross_run = 0;
+	}
+
+	if (cross_pass == 0 && cross_run >= 3) {
+		cross_pass = 1;
+		clear_cnt = 0;
+		cross_count++;
+
+		if (cross_count >= CROSS_STOP_COUNT) {
+			motor_stop();
+			lap_ms = millis() - lap_start;
+			finished = 1;
+			beep(300);
+			return;
+		}
+	}
+
+	if (cross_pass == 1) {
+		if (cnt <= 2) {
+			clear_cnt++;
+		}
+		else {
+			clear_cnt = 0;
+		}
+
+		if (clear_cnt >= 10) {
+			cross_pass = 0;
+			clear_cnt = 0;
+		}
+	}
+
 	if (finished == 1) {       /* 已到终点：停住 */
 		motor_stop();
 		return;
@@ -242,7 +278,7 @@ void follow_tick(int ms) {
 	}
 
 	/* ---------- 定时自转（直角用） ---------- */
-	if (pivot_ms > 0) {
+	if (pivot_ms > 0 && cross_pass == 0) {
 		pivot_ms -= ms;
 		pivot(pivot_dir);
 		dbg_line(1, pos, 0, 0);
@@ -298,55 +334,6 @@ void follow_tick(int ms) {
 		int s3 = m & 4;
 		int s4 = m & 8;
 		int s5 = m & 16;
-
-		/* --- 十字候选：全黑 / 4 路黑 / 对称的 234。
-		 * 实车测下来 5 路全黑不一定出现，用“对称宽黑”兜底，否则会被当成拐弯。 --- */
-		if (cnt >= 4 || (s2 && s3 && s4)) {
-			cross_run++;
-		}
-		else {
-			cross_run = 0;
-		}
-
-		if (cross_run >= 3 && cross_pass == 0) {
-			cross_pass = 1;
-			clear_cnt = 0;
-			cross_count++;
-
-			if (cross_count >= CROSS_STOP_COUNT) {
-				motor_stop();
-				lap_ms = millis() - lap_start;
-				finished = 1;
-				beep(300);
-				return;
-			}
-		}
-
-		/* 解锁必须放在“通过中直接 return”之前，否则 cross_pass 永远清不掉，
-		 * 十字计数停在 1，车一直直行、永远不会在终点停。 */
-		if (cross_pass == 1) {
-			if (cnt <= 2) {
-				clear_cnt++;
-			}
-			else {
-				clear_cnt = 0;
-			}
-
-			if (clear_cnt >= 10) {
-				cross_pass = 0;
-				clear_cnt = 0;
-			}
-		}
-
-		/* 正在通过十字（含进出过渡帧）：一律直行，禁止任何拐弯判定。
-		 * 十字边缘会出现 123 / 345 / 234 之类的残影，不屏蔽就会误自转。 */
-		if (cross_pass == 1 || cnt >= 4 || (s2 && s3 && s4)) {
-			last_left = 0;
-			last_right = 0;
-			motor_set(160, 160);
-			dbg_line(4, pos, 160, 160);
-			return;
-		}
 
 		/* --- 直角候选：123 或 345 连续 3 帧 --- */
 		if (s1 && s2 && s3 && !s5) left_run++;  else left_run = 0;
