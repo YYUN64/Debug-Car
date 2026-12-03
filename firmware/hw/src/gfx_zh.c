@@ -14,12 +14,31 @@
 
 static uint8_t s_fb[GFX_WIDTH * GFX_HEIGHT / 8];
 
+/* 哪几页被改过（bit0 = page0 … bit7 = page7）：oled_flush 只推这些页 */
+static uint8_t s_dirty = 0xFFU;
+
+void gfx_mark_all_dirty(void)
+{
+    s_dirty = 0xFFU;
+}
+
+uint8_t gfx_dirty_mask(void)
+{
+    return s_dirty;
+}
+
+void gfx_clear_dirty(void)
+{
+    s_dirty = 0;
+}
+
 void gfx_clear(void)
 {
     for (uint32_t i = 0; i < sizeof(s_fb); i++)
     {
         s_fb[i] = 0;
     }
+    s_dirty = 0xFFU;
 }
 
 void gfx_pixel(int x, int y, int on)
@@ -31,6 +50,8 @@ void gfx_pixel(int x, int y, int on)
 
     uint16_t index = (uint16_t)x + (uint16_t)(y / 8) * GFX_WIDTH;
     uint8_t  mask  = (uint8_t)(1U << (y % 8));
+
+    s_dirty |= (uint8_t)(1U << (y / 8));
 
     if (on)
     {

@@ -347,9 +347,19 @@ void oled_flush(void)
 
     s_tx[0] = 0x40;
 
+    uint8_t dirty = gfx_dirty_mask();
+    uint8_t sent = 0;
+
     for (uint8_t page = 0; page < 8U; page++)
     {
-        /* 每页推完（约 8ms）插一次回调，主循环的控制/按键不会被卡 100ms */
+        if ((dirty & (1U << page)) == 0U)
+        {
+            continue;                  /* 这一页没变，跳过 → 局部刷新 */
+        }
+
+        sent = 1;
+
+        /* 每页之间插一次回调：控制/按键不会被刷屏卡住 */
         if (s_poll != 0)
         {
             s_poll();
@@ -374,5 +384,10 @@ void oled_flush(void)
         {
             return;
         }
+    }
+
+    if (sent)
+    {
+        gfx_clear_dirty();
     }
 }

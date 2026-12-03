@@ -30,4 +30,9 @@ void gfx_text_center(int y, const char *s);
 /** @brief 返回 1024 字节显存（8 页 x 128 列） */
 const uint8_t *gfx_buffer(void);
 
+/* 局部刷新支持：画出内容时自动把所在页标脏，刷屏后清掉 */
+void    gfx_mark_all_dirty(void);
+uint8_t gfx_dirty_mask(void);
+void    gfx_clear_dirty(void);
+
 #endif /* GFX_H */
