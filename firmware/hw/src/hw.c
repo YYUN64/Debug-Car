@@ -8,23 +8,20 @@ void hw_init (void) {
 	// 开 GPIOA、GPIOB、GPIOC 的时钟（GPIOC 目前没有外设用，留着无害）
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN;
 
-	/* ---- LED ---- */
-	// LED1 = PA2（外接，高电平亮）：推挽输出，先输出低 = 灭
-	GPIOA->BRR  = (1U << 2);
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 8)) | (0x2U << 8);
+	/* ---- LED：本人板，PA5 = LED1、PA4 = LED2，高电平亮 ---- */
+	GPIOA->BRR  = (1U << 5) | (1U << 4);
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 20)) | (0x2U << 20);   /* PA5 */
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 16)) | (0x2U << 16);   /* PA4 */
 
-	// LED2 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
-	GPIOB->BRR  = (1U << 5);
-	GPIOB->CRL  = (GPIOB->CRL & ~(0xFU << 20)) | (0x2U << 20);
-
-	/* ---- 按键：上拉输入，按下读到 0 ---- */
-	// 键1 = PA0（他板上的 NEXT 键）
-	GPIOA->CRL  = (GPIOA->CRL & ~0xFU) | 0x8U;
-	GPIOA->ODR |= (1U << 0);
-	// 键2 = PA1（他板上的 CONFIRM 键）
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 4)) | (0x8U << 4);
-	GPIOA->ODR |= (1U << 1);
-	// 只有两个键：PA0（NEXT）、PA1（CONFIRM）；键 3/4 用长按/短按模拟
+	/* ---- 按键：4 个，上拉输入，按下读到 0 ---- */
+	// 键1 = PB1（上移）、键2 = PB0（下移）
+	GPIOB->CRL  = (GPIOB->CRL & ~(0xFU << 4)) | (0x8U << 4);
+	GPIOB->CRL  = (GPIOB->CRL & ~0xFU) | 0x8U;
+	GPIOB->ODR |= (1U << 1) | (1U << 0);
+	// 键3 = PA7（进入/执行）、键4 = PA6（返回）
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 28)) | (0x8U << 28);
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 24)) | (0x8U << 24);
+	GPIOA->ODR |= (1U << 7) | (1U << 6);
 	// ------
 	SYSTICK->LOAD = 8000U - 1U;    // 8MHz ÷ 8000 = 1ms
 	SYSTICK->VAL  = 0;             // 计数器清零
@@ -43,20 +40,20 @@ void hw_init (void) {
 // 输入模式下由ODR决定电平
 
 void led1_set(int on) {
-	if (on == 1) { // PA2（外接，高电平亮）
-		GPIOA->BSRR = (1U << 2);
+	if (on == 1) { // PA5（外接，高电平亮）
+		GPIOA->BSRR = (1U << 5);
 	}
 	else {
-		GPIOA->BRR  = (1U << 2);
+		GPIOA->BRR  = (1U << 5);
 	}
 }
 
 void led2_set(int on) {
-	if (on == 1) { // PB5（外接，高电平亮）
-		GPIOB->BSRR = (1U << 5);
+	if (on == 1) { // PA4（外接，高电平亮）
+		GPIOA->BSRR = (1U << 4);
 	}
 	else {
-		GPIOB->BRR  = (1U << 5);
+		GPIOA->BRR  = (1U << 4);
 	}
 }
 
@@ -83,53 +80,33 @@ void delay_ms(uint32_t ms) { // 负责等待差值
  *   PA1 长按 ≥700ms   -> 4（返回）
  * “1（上移）”没有键，光标只会往下绕圈，能用就行。
  */
-static int a_stable = 0;
-static int b_stable = 0;
-static int a_cnt = 0;
-static int b_cnt = 0;
-static int b_hold = 0;
+static int k_stable[4] = {0, 0, 0, 0};   /* 四个键的稳定状态 */
+static int k_cnt[4]    = {0, 0, 0, 0};   /* 消抖计数 */
 
 int keys_scan(void) {
-	int a_raw = ((GPIOA->IDR & (1U << 0)) == 0U) ? 1 : 0;   /* PA0 按下为 1 */
-	int b_raw = ((GPIOA->IDR & (1U << 1)) == 0U) ? 1 : 0;   /* PA1 按下为 1 */
+	/* 四个键，按下为低：PB1=1 上移、PB0=2 下移、PA7=3 进入、PA6=4 返回 */
+	int raw[4];
+	int i;
 	int ev = 0;
 
-	/* PA0：消抖，按下沿立刻报“下移” */
-	if (a_raw != a_stable) {
-		a_cnt++;
-		if (a_cnt >= 3) {
-			a_cnt = 0;
-			a_stable = a_raw;
-			if (a_stable == 1) {
-				ev = 2;
+	raw[0] = ((GPIOB->IDR & (1U << 1)) == 0U) ? 1 : 0;
+	raw[1] = ((GPIOB->IDR & (1U << 0)) == 0U) ? 1 : 0;
+	raw[2] = ((GPIOA->IDR & (1U << 7)) == 0U) ? 1 : 0;
+	raw[3] = ((GPIOA->IDR & (1U << 6)) == 0U) ? 1 : 0;
+
+	for (i = 0; i < 4; i++) {
+		if (raw[i] != k_stable[i]) {
+			k_cnt[i]++;
+			if (k_cnt[i] >= 3) {
+				k_cnt[i] = 0;
+				k_stable[i] = raw[i];
+				if (k_stable[i] == 1 && ev == 0) {
+					ev = i + 1;      /* 只报一次按下沿 */
+				}
 			}
 		}
-	}
-	else {
-		a_cnt = 0;
-	}
-
-	/* PA1：消抖，松开时按“按住多久”区分进入 / 返回 */
-	if (b_raw != b_stable) {
-		b_cnt++;
-		if (b_cnt >= 3) {
-			b_cnt = 0;
-			b_stable = b_raw;
-			if (b_stable == 1) {
-				b_hold = 0;
-			}
-			else {
-				ev = (b_hold >= 140) ? 4 : 3;   /* 140 × 5ms = 700ms */
-			}
-		}
-	}
-	else {
-		b_cnt = 0;
-	}
-
-	if (b_stable == 1) {
-		if (b_hold < 10000) {
-			b_hold++;                            /* 5ms 一次，用来判长按 */
+		else {
+			k_cnt[i] = 0;
 		}
 	}
 

@@ -41,10 +41,10 @@ static const uint8_t k_init_seq[] =
     0xAF         /* 开显示 */
 };
 
-/* ---------------- 软件 I2C（PB8=SCL, PB9=SDA；方案 C：用朋友车上的屏） ---------------- */
+/* ---------------- 软件 I2C（本人板：PB11=SCL, PB10=SDA） ---------------- */
 
-#define SCL_PIN    8U
-#define SDA_PIN    9U
+#define SCL_PIN   11U
+#define SDA_PIN   10U
 #define I2C_DELAY  5
 
 /* 粗略延时：HSI 8MHz 下每圈约 5 个周期，5 圈 ≈ 3µs */
@@ -84,9 +84,9 @@ static void i2c_init(void)
     RCC->APB2ENR |= RCC_APB2ENR_IOPBEN;
     (void)RCC->APB2ENR;
 
-    /* PB8/PB9：开漏输出（0x6），空闲时两条线都由上拉拉高；位段 0~7 */
+    /* PB10/PB11：开漏输出（0x6），位段在 CRH 的 [11:8] 和 [15:12] */
     GPIOB->BSRR = (1UL << SCL_PIN) | (1UL << SDA_PIN);
-    GPIOB->CRH  = (GPIOB->CRH & ~0xFFUL) | 0x66UL;
+    GPIOB->CRH  = (GPIOB->CRH & ~0xFF00UL) | 0x6600UL;
 }
 
 static void i2c_start(void)
@@ -115,9 +115,9 @@ static int i2c_read_ack(void)
 {
     int ack;
 
-    /* SDA 临时改成上拉输入，释放总线等从机拉低（PB9 占 CRH 位段 4~7） */
+    /* SDA 临时改成上拉输入，释放总线等从机拉低（PB10 占 CRH 位段 8~11） */
     GPIOB->BSRR = (1UL << SDA_PIN);
-    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x8UL << 4);
+    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 8)) | (0x8UL << 8);
     i2c_delay();
 
     scl_set(1);
@@ -127,7 +127,7 @@ static int i2c_read_ack(void)
     i2c_delay();
 
     /* 改回开漏输出 */
-    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x6UL << 4);
+    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 8)) | (0x6UL << 8);
     GPIOB->BSRR = (1UL << SDA_PIN);
     i2c_delay();
 
