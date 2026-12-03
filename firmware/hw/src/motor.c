@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file    motor.c
-  * @brief   TB6612 + TIM1 PWM（朋友那台车的接线）
+  * @brief   TB6612 + TIM1 PWM（按 stm32.md 的接线）
   *
   *   左电机：IN1 = PB14、IN2 = PB15，PWM = PA8  (TIM1_CH1)
   *   右电机：IN1 = PB13、IN2 = PB12，PWM = PA11 (TIM1_CH4)
@@ -16,6 +16,10 @@
 
 #define MOTOR_DEADBAND  40      /* 低于这个占空比电机不转，防止嗡嗡响 */
 
+/* 方向微调：哪一侧往后跑，就把对应的改成 1（等价于把 IN1/IN2 对调，不用改接线） */
+#define MOTOR_SWAP_L    0
+#define MOTOR_SWAP_R    0
+
 /*
  * 2026-11-30 实测：按 TB6612 常规接法，车往后跑 → 说明方向脚实际接反了。
  * 这里把 IN1/IN2 对调（左：IN1=PB15 / IN2=PB14，右：IN1=PB12 / IN2=PB13），
@@ -23,11 +27,17 @@
  * 如果以后换车，只需要改这两个函数里的引脚。
  */
 static void left_dir(int in1, int in2) {
+#if MOTOR_SWAP_L
+	int t = in1; in1 = in2; in2 = t;
+#endif
 	if (in1) GPIOB->BSRR = (1U << 15); else GPIOB->BRR = (1U << 15);
 	if (in2) GPIOB->BSRR = (1U << 14); else GPIOB->BRR = (1U << 14);
 }
 
 static void right_dir(int in1, int in2) {
+#if MOTOR_SWAP_R
+	int t = in1; in1 = in2; in2 = t;
+#endif
 	if (in1) GPIOB->BSRR = (1U << 12); else GPIOB->BRR = (1U << 12);
 	if (in2) GPIOB->BSRR = (1U << 13); else GPIOB->BRR = (1U << 13);
 }
