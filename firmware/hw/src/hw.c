@@ -9,13 +9,13 @@ void hw_init (void) {
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN;
 
 	/* ---- LED ---- */
-	// LED1 = PA2（外接，高电平亮）：推挽输出，先输出低 = 灭
-	GPIOA->BRR  = (1U << 2);
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 8)) | (0x2U << 8);
-
-	// LED2 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
+	// LED1 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
 	GPIOB->BRR  = (1U << 5);
 	GPIOB->CRL  = (GPIOB->CRL & ~(0xFU << 20)) | (0x2U << 20);
+
+	// LED2 = PA2（外接，高电平亮）：推挽输出，先输出低 = 灭
+	GPIOA->BRR  = (1U << 2);
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 8)) | (0x2U << 8);
 
 	/* ---- 按键：上拉输入，按下读到 0 ---- */
 	// 键1 = PA0（他板上的 NEXT 键）
@@ -46,20 +46,20 @@ void hw_init (void) {
 // 输入模式下由ODR决定电平
 
 void led1_set(int on) {
-	if (on == 1) { // PA2（外接，高电平亮）
-		GPIOA->BSRR = (1U << 2);
-	}
-	else {
-		GPIOA->BRR  = (1U << 2);
-	}
-}
-
-void led2_set(int on) {
 	if (on == 1) { // PB5（外接，高电平亮）
 		GPIOB->BSRR = (1U << 5);
 	}
 	else {
 		GPIOB->BRR  = (1U << 5);
+	}
+}
+
+void led2_set(int on) {
+	if (on == 1) { // PA2（外接，高电平亮）
+		GPIOA->BSRR = (1U << 2);
+	}
+	else {
+		GPIOA->BRR  = (1U << 2);
 	}
 }
 
