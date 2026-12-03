@@ -186,7 +186,7 @@ make -C firmware/hw flash        # 3) ST-Link 烧录
 | OLED | SSD1306 128×64，**软件 I2C**：`SCL=PB8`、`SDA=PB9`（方案 C：用朋友车上的屏），地址 `0x3C` |
 | 按键 1 / 2 | `PA0` / `PA1`（他板上的 NEXT / CONFIRM），内部上拉、按下接 GND |
 | 按键 3 / 4 | `PC14` / `PC15`，**需要飞线加两个按键** |
-| LED 1 / LED 2 | `PC13`（板载，**低电平亮**）/ `PB5`（外接，高电平亮，**需要加一个 LED**） |
+| LED 1 / LED 2 | `PA2`（外接，**高电平亮**，330Ω 串 LED 到 GND）/ `PB5`（外接，高电平亮） |
 | 串口 | 未接（USB-TTL 已到）；固件里还没有 USART 代码，等第 3 项 |
 
 > 供电只选一种：ST-Link 的 `3.3V` 或板子的 USB，不要同时接。
