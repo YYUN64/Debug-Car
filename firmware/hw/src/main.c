@@ -20,6 +20,13 @@
 #include "usart.h"
 #include "encoder.h"
 
+/* 刷屏期间也要推进循迹和编码器，否则整屏 60ms 里车是“瞎”的 */
+static void poll_motion(void) {
+	encoder_update();
+	follow_tick(0);
+}
+
+
 int main(void) {
 	uint32_t now;
 	uint32_t last_scan = 0;
@@ -40,6 +47,7 @@ int main(void) {
 	track_init();   /* 五路灰度 */
 	encoder_init(); /* 左右轮编码器 */
 	menu_init();
+	oled_set_poll(poll_motion);
 	menu_draw();    /* 开机先画一屏 */
 
 	for (;;) {

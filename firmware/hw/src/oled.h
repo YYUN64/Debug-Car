@@ -19,4 +19,7 @@ uint8_t oled_init(void);
 /** @brief 把 gfx 的 1KB 显存按页刷到屏幕 */
 void oled_flush(void);
 
+/* 刷屏期间每页调一次，用来插控制/按键，避免整屏刷新卡住主循环 */
+void oled_set_poll(void (*poll)(void));
+
 #endif /* OLED_H */

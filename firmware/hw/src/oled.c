@@ -17,6 +17,7 @@
 #define SSD1306_ADDR_3D   0x3DU
 
 static uint8_t s_addr = 0;
+static void (*s_poll)(void) = 0;   /* 刷屏期间的回调，保证控制不停 */
 static uint8_t s_tx[1 + GFX_WIDTH];
 
 /* SSD1306 初始化命令序列 */
@@ -46,7 +47,7 @@ static const uint8_t k_init_seq[] =
 
 #define SCL_PIN    8U
 #define SDA_PIN    9U
-#define I2C_DELAY  5
+#define I2C_DELAY  2      /* 5 → 2：约 2.5 倍速，整屏 ~60ms */
 
 /* 粗略延时：HSI 8MHz 下每圈约 5 个周期，5 圈 ≈ 3µs */
 static void i2c_delay(void)
@@ -335,6 +336,11 @@ uint8_t oled_init(void)
     return 0;
 }
 
+void oled_set_poll(void (*poll)(void))
+{
+    s_poll = poll;
+}
+
 void oled_flush(void)
 {
     const uint8_t *fb = gfx_buffer();
@@ -343,6 +349,12 @@ void oled_flush(void)
 
     for (uint8_t page = 0; page < 8U; page++)
     {
+        /* 每页推完（约 8ms）插一次回调，主循环的控制/按键不会被卡 100ms */
+        if (s_poll != 0)
+        {
+            s_poll();
+        }
+
         uint8_t cmds[3];
         cmds[0] = (uint8_t)(0xB0U | page);
         cmds[1] = 0x00;
