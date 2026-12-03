@@ -267,7 +267,7 @@ void follow_tick(int ms) {
 		arc_ms -= ms;
 
 		/* 重新见到中心线（连续 2 帧）或到时限 → 退出强弧 */
-		if (ac <= 2 && (am & 4)) {
+		if (ac <= 2 && (am & (8 | 16))) {
 			arc_ms = 0;
 		}
 		if (arc_ms <= 0) arc_cool = millis() + TRACK_ARC_COOL_MS;
@@ -337,16 +337,18 @@ void follow_tick(int ms) {
 	 */
 	{
 		int m = track_mask();
-		int s1 = m & 1;
+		/* 八路：bit0 = X1 最左 … bit7 = X8 最右 */
+		int s1 = m & 1;      /* 最左 */
 		int s2 = m & 2;
 		int s3 = m & 4;
-		int s4 = m & 8;
-		int s5 = m & 16;
+		int s6 = m & 32;
+		int s7 = m & 64;
+		int s5 = m & 128;    /* 最右（沿用旧名 s5，减少改动） */
 
 		/* --- 十字：最左、最右【同时】压线才算。
 		 *   十字的垂直线横跨整个阵列 → 1、5 都黑；
 		 *   六边形挂接点是两条腿分开 → 最外侧不会同时黑，留给转向规则处理。 --- */
-		if (s1 && s5 && cnt >= 4) {
+		if (s1 && s5 && cnt >= 5) {
 			cross_run++;
 		}
 		else {
@@ -378,7 +380,7 @@ void follow_tick(int ms) {
 			}
 		}
 
-		if (cross_pass == 1 || (s1 && s5 && cnt >= 4)) {
+		if (cross_pass == 1 || (s1 && s5 && cnt >= 5)) {
 			/* 十字内部 / 进出过渡：一律直行，禁止拐弯判定 */
 			last_left = 0;
 			last_right = 0;
@@ -388,14 +390,14 @@ void follow_tick(int ms) {
 		}
 
 		/* --- 123 / 345：强弧线过弯（内轮仍向前，所以不会原地转圈） --- */
-		if (s1 && s2 && s3 && !s5 && millis() >= arc_cool) {
+		if (s1 && s2 && s3 && !s5 && millis() >= arc_cool) {   /* X1~X3 黑 → 左 */
 			arc_dir = -1;
 			arc_ms = TRACK_ARC_MS;
 			motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
 			dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
 			return;
 		}
-		if (s3 && s4 && s5 && !s1 && millis() >= arc_cool) {
+		if (s5 && s7 && s6 && !s1 && millis() >= arc_cool) {   /* X6~X8 黑 → 右 */
 			arc_dir = 1;
 			arc_ms = TRACK_ARC_MS;
 			motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
@@ -405,10 +407,10 @@ void follow_tick(int ms) {
 
 		/* --- 1、5 同时黑（但不是十字）：给一次强差速，不自转 --- */
 		if (s1 && s5) {
-			if (s2 && !s4) {
+			if (s2 && !s7) {
 				motor_set(60, 300);
 			}
-			else if (s4 && !s2) {
+			else if (s7 && !s2) {
 				motor_set(300, 60);
 			}
 			else {
@@ -419,7 +421,7 @@ void follow_tick(int ms) {
 		}
 
 		/* --- 234 暗：小拐弯，方向沿用上次偏向 --- */
-		if (s2 && s3 && s4) {
+		if ((m & 0x3C) != 0) {   /* 中间四路（X3~X6）有黑 */
 			if (turn_dir < 0)      motor_set(120, 260);
 			else if (turn_dir > 0) motor_set(260, 120);
 			else                   motor_set(200, 200);

@@ -19,17 +19,24 @@ static void draw_track_bar(void)
 	int x0;
 	int m = track_mask();
 
-	for (i = 0; i < 5; i++) {
-		x0 = 4 + i * 25;
+	/* 八路：每格 14 像素宽，间距 2，总宽 8×16-2 = 126，居中从 x=57 不起眼，
+	 * 这里直接从 x=8 排到 x=134，够清楚 */
+	for (i = 0; i < 8; i++) {
+		x0 = 8 + i * 15;
 		if ((m >> i) & 1) {
 			for (y = 50; y <= 60; y++) {
-				gfx_hline(x0, x0 + 20, y);
+				gfx_hline(x0, x0 + 12, y);
 			}
 		}
 		else {
-			gfx_hline(x0, x0 + 20, 50);
-			gfx_hline(x0, x0 + 20, 60);
+			gfx_hline(x0, x0 + 12, 50);
+			gfx_hline(x0, x0 + 12, 60);
 		}
+	}
+
+	/* 底部标注：I2C 读不到时提示 */
+	if (track_ok() == 0) {
+		gfx_text(8, 42, "NO SENSOR");
 	}
 }
 
