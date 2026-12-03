@@ -151,7 +151,7 @@ typedef struct
 #define USART_CR1_TE            (1UL << 3)
 #define USART_CR1_UE            (1UL << 13)
 
-/* 板载 LED：PC13，低电平点亮 */
-#define LED_PIN                 13U
+/* 外接 LED1：PA2，高电平点亮（原板载 PC13 已弃用） */
+#define LED1_PIN                2U
 
 #endif /* REGS_H */

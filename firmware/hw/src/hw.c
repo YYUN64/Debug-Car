@@ -5,13 +5,13 @@ static volatile uint32_t start_ms = 0;
 void SysTick_Handler(void) { start_ms++ ; } // 负责计时从开机到现在的时间
 // "& 与"  "| 或"  "~ 非"
 void hw_init (void) {
-	// 开 GPIOA、GPIOB、GPIOC 的时钟（方案 C：跑在朋友的车上）
+	// 开 GPIOA、GPIOB、GPIOC 的时钟（GPIOC 目前没有外设用，留着无害）
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN;
 
 	/* ---- LED ---- */
-	// LED1 = PC13（板载，低电平亮）：推挽输出，先输出高 = 灭
-	GPIOC->BSRR = (1U << 13);
-	GPIOC->CRH  = (GPIOC->CRH & ~(0xFU << 20)) | (0x2U << 20);
+	// LED1 = PA2（外接，高电平亮）：推挽输出，先输出低 = 灭
+	GPIOA->BRR  = (1U << 2);
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 8)) | (0x2U << 8);
 
 	// LED2 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
 	GPIOB->BRR  = (1U << 5);
@@ -43,11 +43,11 @@ void hw_init (void) {
 // 输入模式下由ODR决定电平
 
 void led1_set(int on) {
-	if (on == 1) { // PC13（板载，低电平亮）
-		GPIOC->BRR  = (1U << 13);
+	if (on == 1) { // PA2（外接，高电平亮）
+		GPIOA->BSRR = (1U << 2);
 	}
 	else {
-		GPIOC->BSRR = (1U << 13);
+		GPIOA->BRR  = (1U << 2);
 	}
 }
 
