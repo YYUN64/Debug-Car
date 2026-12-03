@@ -42,10 +42,10 @@ static const uint8_t k_init_seq[] =
     0xAF         /* 开显示 */
 };
 
-/* ---------------- 软件 I2C（本人板：PB11=SCL, PB10=SDA） ---------------- */
+/* ---------------- 软件 I2C（PB8=SCL, PB9=SDA；方案 C：用朋友车上的屏） ---------------- */
 
-#define SCL_PIN   11U
-#define SDA_PIN   10U
+#define SCL_PIN    8U
+#define SDA_PIN    9U
 #define I2C_DELAY  5
 
 /* 粗略延时：HSI 8MHz 下每圈约 5 个周期，5 圈 ≈ 3µs */
@@ -85,9 +85,9 @@ static void i2c_init(void)
     RCC->APB2ENR |= RCC_APB2ENR_IOPBEN;
     (void)RCC->APB2ENR;
 
-    /* PB10/PB11：开漏输出（0x6），位段在 CRH 的 [11:8] 和 [15:12] */
+    /* PB8/PB9：开漏输出（0x6），空闲时两条线都由上拉拉高；位段 0~7 */
     GPIOB->BSRR = (1UL << SCL_PIN) | (1UL << SDA_PIN);
-    GPIOB->CRH  = (GPIOB->CRH & ~0xFF00UL) | 0x6600UL;
+    GPIOB->CRH  = (GPIOB->CRH & ~0xFFUL) | 0x66UL;
 }
 
 static void i2c_start(void)
@@ -116,9 +116,9 @@ static int i2c_read_ack(void)
 {
     int ack;
 
-    /* SDA 临时改成上拉输入，释放总线等从机拉低（PB10 占 CRH 位段 8~11） */
+    /* SDA 临时改成上拉输入，释放总线等从机拉低（PB9 占 CRH 位段 4~7） */
     GPIOB->BSRR = (1UL << SDA_PIN);
-    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 8)) | (0x8UL << 8);
+    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x8UL << 4);
     i2c_delay();
 
     scl_set(1);
@@ -128,7 +128,7 @@ static int i2c_read_ack(void)
     i2c_delay();
 
     /* 改回开漏输出 */
-    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 8)) | (0x6UL << 8);
+    GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x6UL << 4);
     GPIOB->BSRR = (1UL << SDA_PIN);
     i2c_delay();
 
@@ -186,15 +186,15 @@ static int i2c_write(uint8_t addr7, const uint8_t *data, uint16_t n)
     return 0;
 }
 
-/* 读一个字节；ack=1 表示回 ACK（还要继续读），0 表示 NACK（最后一个） */
+/* 读一个字节；ack=1 回 ACK（继续读），0 回 NACK（最后一个） */
 static uint8_t i2c_read_byte(int ack)
 {
 	uint8_t b = 0;
 	int i;
 
-	/* SDA 切上拉输入，交给从机驱动（PB10 占 CRH 位段 8~11） */
+	/* SDA(PB9) 切上拉输入，交给从机驱动；位段 4~7 */
 	GPIOB->BSRR = (1UL << SDA_PIN);
-	GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 8)) | (0x8UL << 8);
+	GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x8UL << 4);
 	i2c_delay();
 
 	for (i = 0; i < 8; i++) {
@@ -206,7 +206,7 @@ static uint8_t i2c_read_byte(int ack)
 	}
 
 	/* 回 ACK/NACK：SDA 改回开漏输出 */
-	GPIOB->CRH = (GPIOB->CRH & ~(0xFUL << 8)) | (0x6UL << 8);
+	GPIOB->CRH = (GPIOB->CRH & ~(0xFUL << 4)) | (0x6UL << 4);
 	if (ack) {
 		GPIOB->BRR = (1UL << SDA_PIN);
 	}
@@ -223,7 +223,7 @@ static uint8_t i2c_read_byte(int ack)
 	return b;
 }
 
-/* ---------------- 对外：给灰度等其它 I2C 设备用 ---------------- */
+/* ---------------- 对外：给 8 路灰度等其它 I2C 设备用 ---------------- */
 
 void i2c_bus_init(void)
 {
@@ -237,21 +237,12 @@ int i2c_write_reg(uint8_t addr7, uint8_t reg, const uint8_t *data, uint16_t n)
 
 	i2c_start();
 	ok = i2c_write_byte((uint8_t)(addr7 << 1));
-	if (!ok) {
-		i2c_stop();
-		return -1;
-	}
+	if (!ok) { i2c_stop(); return -1; }
 	ok = i2c_write_byte(reg);
-	if (!ok) {
-		i2c_stop();
-		return -1;
-	}
+	if (!ok) { i2c_stop(); return -1; }
 	for (i = 0; i < n; i++) {
 		ok = i2c_write_byte(data[i]);
-		if (!ok) {
-			i2c_stop();
-			return -1;
-		}
+		if (!ok) { i2c_stop(); return -1; }
 	}
 	i2c_stop();
 
@@ -265,22 +256,13 @@ int i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, uint16_t n)
 
 	i2c_start();
 	ok = i2c_write_byte((uint8_t)(addr7 << 1));
-	if (!ok) {
-		i2c_stop();
-		return -1;
-	}
+	if (!ok) { i2c_stop(); return -1; }
 	ok = i2c_write_byte(reg);
-	if (!ok) {
-		i2c_stop();
-		return -1;
-	}
+	if (!ok) { i2c_stop(); return -1; }
 
 	i2c_start();                       /* 重复起始 */
 	ok = i2c_write_byte((uint8_t)((addr7 << 1) | 1U));
-	if (!ok) {
-		i2c_stop();
-		return -1;
-	}
+	if (!ok) { i2c_stop(); return -1; }
 
 	for (i = 0; i < n; i++) {
 		buf[i] = i2c_read_byte(i + 1U < n);

@@ -5,23 +5,29 @@ static volatile uint32_t start_ms = 0;
 void SysTick_Handler(void) { start_ms++ ; } // 负责计时从开机到现在的时间
 // "& 与"  "| 或"  "~ 非"
 void hw_init (void) {
-	// 开 GPIOA、GPIOB、GPIOC 的时钟（GPIOC 目前没有外设用，留着无害）
+	// 开 GPIOA、GPIOB、GPIOC 的时钟（方案 C：跑在朋友的车上）
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN;
 
-	/* ---- LED：本人板，PA5 = LED1、PA4 = LED2，高电平亮 ---- */
-	GPIOA->BRR  = (1U << 5) | (1U << 4);
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 20)) | (0x2U << 20);   /* PA5 */
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 16)) | (0x2U << 16);   /* PA4 */
+	/* ---- LED ---- */
+	// LED1 = PC13（板载，低电平亮）：推挽输出，先输出高 = 灭
+	GPIOC->BSRR = (1U << 13);
+	GPIOC->CRH  = (GPIOC->CRH & ~(0xFU << 20)) | (0x2U << 20);
 
-	/* ---- 按键：4 个，上拉输入，按下读到 0 ---- */
-	// 键1 = PB1（上移）、键2 = PB0（下移）
-	GPIOB->CRL  = (GPIOB->CRL & ~(0xFU << 4)) | (0x8U << 4);
-	GPIOB->CRL  = (GPIOB->CRL & ~0xFU) | 0x8U;
-	GPIOB->ODR |= (1U << 1) | (1U << 0);
-	// 键3 = PA7（进入/执行）、键4 = PA6（返回）
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 28)) | (0x8U << 28);
-	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 24)) | (0x8U << 24);
-	GPIOA->ODR |= (1U << 7) | (1U << 6);
+	// LED2 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
+	GPIOB->BRR  = (1U << 5);
+	GPIOB->CRL  = (GPIOB->CRL & ~(0xFU << 20)) | (0x2U << 20);
+
+	/* ---- 按键：上拉输入，按下读到 0 ---- */
+	// 键1 = PA0（他板上的 NEXT 键）
+	GPIOA->CRL  = (GPIOA->CRL & ~0xFU) | 0x8U;
+	GPIOA->ODR |= (1U << 0);
+	// 键2 = PA1（他板上的 CONFIRM 键）
+	GPIOA->CRL  = (GPIOA->CRL & ~(0xFU << 4)) | (0x8U << 4);
+	GPIOA->ODR |= (1U << 1);
+	// 键3 = PC14（进入/执行）、键4 = PC15（返回）：上拉输入（PC 口是后备域，弱脚只做输入）
+	GPIOC->CRH  = (GPIOC->CRH & ~(0xFU << 24)) | (0x8U << 24);   /* PC14 */
+	GPIOC->CRH  = (GPIOC->CRH & ~(0xFU << 28)) | (0x8U << 28);   /* PC15 */
+	GPIOC->ODR |= (1U << 14) | (1U << 15);
 	// ------
 	SYSTICK->LOAD = 8000U - 1U;    // 8MHz ÷ 8000 = 1ms
 	SYSTICK->VAL  = 0;             // 计数器清零
@@ -40,20 +46,20 @@ void hw_init (void) {
 // 输入模式下由ODR决定电平
 
 void led1_set(int on) {
-	if (on == 1) { // PA5（外接，高电平亮）
-		GPIOA->BSRR = (1U << 5);
+	if (on == 1) { // PC13（板载，低电平亮）
+		GPIOC->BRR  = (1U << 13);
 	}
 	else {
-		GPIOA->BRR  = (1U << 5);
+		GPIOC->BSRR = (1U << 13);
 	}
 }
 
 void led2_set(int on) {
-	if (on == 1) { // PA4（外接，高电平亮）
-		GPIOA->BSRR = (1U << 4);
+	if (on == 1) { // PB5（外接，高电平亮）
+		GPIOB->BSRR = (1U << 5);
 	}
 	else {
-		GPIOA->BRR  = (1U << 4);
+		GPIOB->BRR  = (1U << 5);
 	}
 }
 
@@ -80,19 +86,20 @@ void delay_ms(uint32_t ms) { // 负责等待差值
  *   PA1 长按 ≥700ms   -> 4（返回）
  * “1（上移）”没有键，光标只会往下绕圈，能用就行。
  */
-static int k_stable[4] = {0, 0, 0, 0};   /* 四个键的稳定状态 */
-static int k_cnt[4]    = {0, 0, 0, 0};   /* 消抖计数 */
+
+static int k_stable[4] = {0, 0, 0, 0};
+static int k_cnt[4]    = {0, 0, 0, 0};
 
 int keys_scan(void) {
-	/* 四个键，按下为低：PB1=1 上移、PB0=2 下移、PA7=3 进入、PA6=4 返回 */
+	/* 四个键，按下为低：PA0=1 上移、PA1=2 下移、PC14=3 进入、PC15=4 返回 */
 	int raw[4];
 	int i;
 	int ev = 0;
 
-	raw[0] = ((GPIOB->IDR & (1U << 1)) == 0U) ? 1 : 0;
-	raw[1] = ((GPIOB->IDR & (1U << 0)) == 0U) ? 1 : 0;
-	raw[2] = ((GPIOA->IDR & (1U << 7)) == 0U) ? 1 : 0;
-	raw[3] = ((GPIOA->IDR & (1U << 6)) == 0U) ? 1 : 0;
+	raw[0] = ((GPIOA->IDR & (1U << 0))  == 0U) ? 1 : 0;
+	raw[1] = ((GPIOA->IDR & (1U << 1))  == 0U) ? 1 : 0;
+	raw[2] = ((GPIOC->IDR & (1U << 14)) == 0U) ? 1 : 0;
+	raw[3] = ((GPIOC->IDR & (1U << 15)) == 0U) ? 1 : 0;
 
 	for (i = 0; i < 4; i++) {
 		if (raw[i] != k_stable[i]) {
