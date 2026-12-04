@@ -24,6 +24,9 @@
 #define IR_REG_DATA   0x30U
 #define IR_REG_ADJUST 0x01U
 
+#define X7_PIN        3U       /* PB3：模块 X7 的数字输出 */
+#define X8_PIN        4U       /* PB4：模块 X8 的数字输出 */
+
 #define G_SCL_PIN     10U      /* PB10 */
 #define G_SDA_PIN     11U      /* PB11 */
 
@@ -137,6 +140,10 @@ static uint8_t read_byte(int ack)
 
 void track_init(void)
 {
+	/* PB3 / PB4：模块的数字输出是推挽 5V，这里配成浮空输入（0x4）即可 */
+	GPIOB->CRL = (GPIOB->CRL & ~(0xFU << 12)) | (0x4U << 12);   /* PB3 */
+	GPIOB->CRL = (GPIOB->CRL & ~(0xFU << 16)) | (0x4U << 16);   /* PB4 */
+
 	i2c_init_bus();
 }
 
@@ -181,6 +188,10 @@ int track_mask(void)
 		}
 	}
 
+	/* X7 / X8：模块 I2C 没映射，这里从板上的数字输出脚直接读 */
+	if ((GPIOB->IDR & (1U << X7_PIN)) != 0U) m |= (1 << 6);
+	if ((GPIOB->IDR & (1U << X8_PIN)) != 0U) m |= (1 << 7);
+
 	return m;
 }
 
@@ -190,7 +201,7 @@ int track_count(void)
 	int i;
 	int n = 0;
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < 8; i++) {
 		if ((m >> i) & 1) n++;
 	}
 
