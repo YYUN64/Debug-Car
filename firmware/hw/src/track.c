@@ -167,9 +167,14 @@ int track_mask(void)
 	s_ok = 1;
 	s_raw = raw;
 
-	/* 实测：模块 bit0 才是物理最左侧，和例程注释相反 → 直接照抄位序 */
-	m = raw;
-	(void)i;
+	/* 实测位序：物理 X1 = bit5、X2 = bit4 … X6 = bit0（bit7/bit6 恒 1，X7/X8 未验证）
+	 * 统一成：bit0 = X1 最左 … bit5 = X6 最右，1 = 压黑线（实测 黑=1） */
+	m = 0;
+	for (i = 0; i < 6; i++) {
+		if ((raw >> (5 - i)) & 1U) {
+			m |= (1 << i);
+		}
+	}
 
 	return m;
 }
@@ -180,7 +185,7 @@ int track_count(void)
 	int i;
 	int n = 0;
 
-	for (i = 0; i < 8; i++) {
+	for (i = 0; i < 6; i++) {
 		if ((m >> i) & 1) n++;
 	}
 
@@ -194,10 +199,10 @@ int track_position(void)
 	int n = 0;
 	int sum = 0;
 
-	for (i = 0; i < 8; i++) {
+	for (i = 0; i < 6; i++) {
 		if ((m >> i) & 1) {
 			n++;
-			sum += i;
+			sum += i;              /* 0..5，中心 2.5 */
 		}
 	}
 
@@ -205,7 +210,8 @@ int track_position(void)
 		return 99;
 	}
 
-	return (sum * 20 / n) - 70;   /* 约 ±42 */
+	/* (sum/n - 2.5) × 16 ≈ ±40，和原来同一量级 */
+	return (sum * 32 / n) - 80;
 }
 
 int track_read_reg(int reg)
