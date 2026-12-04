@@ -296,32 +296,15 @@ void follow_tick(int ms) {
 		return;
 	}
 
-	/* ---------- 丢线：根据丢线前的轨迹跨断口或转向找线 ---------- */
+	/* ---------- 全白 = 没有线信息：一直直行，不转向、不扫线 ---------- */
 	if (pos == 99) {
 		lost_ms += ms;
 
-		if (lost_ms < TRACK_GAP_FORWARD_MS) {
-			/* 断口/空白：无条件先直行 900ms 跨过去 */
-			last_left = 145;
-			last_right = 145;
-			motor_set(last_left, last_right);
-		}
-		else {
-			/* 扫线：左 300ms → 右 600ms → 回正 300ms，循环 */
-			int t = (lost_ms - TRACK_GAP_FORWARD_MS) % 1200;
+		last_left = TRACK_BASE_SPEED;
+		last_right = TRACK_BASE_SPEED;
+		motor_set(last_left, last_right);
 
-			if (t < 300) {
-				pivot(-1);
-			}
-			else if (t < 900) {
-				pivot(1);
-			}
-			else {
-				pivot(-1);
-			}
-		}
-
-		dbg_line(3, pos, -1, -1);
+		dbg_line(3, pos, last_left, last_right);
 		return;
 	}
 
@@ -344,6 +327,15 @@ void follow_tick(int ms) {
 		int s6 = m & 32;
 		int s7 = m & 64;
 		int s5 = m & 128;    /* 最右（沿用旧名 s5，减少改动） */
+
+		/* --- 八路全黑：模块的“默认/无目标”状态，直行通过，不计十字 --- */
+		if (cnt >= 8) {
+			last_left = TRACK_BASE_SPEED;
+			last_right = TRACK_BASE_SPEED;
+			motor_set(last_left, last_right);
+			dbg_line(5, pos, last_left, last_right);
+			return;
+		}
 
 		/* --- 十字：最左、最右【同时】压线才算。
 		 *   十字的垂直线横跨整个阵列 → 1、5 都黑；
