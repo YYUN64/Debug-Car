@@ -27,6 +27,8 @@
 static int s_ok = 0;
 static int s_mask = 0;
 static int s_raw = 0;           /* 最近一帧的原始 8 位（bit0 = x1 的原始值，方便调试） */
+static int s_rx = 0;            /* 累计收到的字节数（调试：判断 PA10 到底有没有数据） */
+static int s_last = -1;         /* 最近收到的字节 */
 
 #if TRACK_USE_UART
 
@@ -83,6 +85,9 @@ static void poll_uart(void)
 	int c;
 
 	while ((c = uart_getc()) >= 0) {
+		s_rx++;
+		s_last = c;
+
 		if (c == '$') {
 			s_len = 0;                 /* 新帧开始 */
 		}
@@ -167,6 +172,16 @@ int track_raw(void)
 int track_ok(void)
 {
 	return s_ok;
+}
+
+int track_rx_count(void)
+{
+	return s_rx;
+}
+
+int track_last_byte(void)
+{
+	return s_last;
 }
 
 #endif /* TRACK_USE_UART */

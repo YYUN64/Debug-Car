@@ -41,7 +41,7 @@ static void draw_track_bar(void)
 
 	/* 调试：每 2 秒轮询一个寄存器 0x30~0x37，找出哪一位跟着哪一路变 */
 	{
-		char buf[24];
+		char buf[32];
 		int reg = 0x30 + (int)((millis() / 2000U) % 8U);
 		int raw = track_read_reg(reg);
 		int n = 0;
@@ -51,17 +51,38 @@ static void draw_track_bar(void)
 			raw = 0;
 		}
 
-		buf[n++] = '0';
-		buf[n++] = 'x';
-		buf[n++] = (char)(((reg & 0xF) < 10) ? ('0' + (reg & 0xF)) : ('A' + (reg & 0xF) - 10));
-		buf[n++] = ' ';
+		int rx = track_rx_count();
+		int lb = track_last_byte();
+
 		buf[n++] = 'R';
+		buf[n++] = 'X';
+		buf[n++] = '=';
+		buf[n++] = (char)('0' + (rx / 10000) % 10);
+		buf[n++] = (char)('0' + (rx / 1000) % 10);
+		buf[n++] = (char)('0' + (rx / 100) % 10);
+		buf[n++] = (char)('0' + (rx / 10) % 10);
+		buf[n++] = (char)('0' + rx % 10);
+		buf[n++] = ' ';
+		buf[n++] = 'B';
+		buf[n++] = '=';
+		if (lb < 0) {
+			buf[n++] = '-';
+			buf[n++] = '-';
+		}
+		else {
+			buf[n++] = (char)(((lb >> 4) < 10) ? ('0' + ((lb >> 4) & 0xF)) : ('A' + ((lb >> 4) & 0xF) - 10));
+			buf[n++] = (char)(((lb & 0xF) < 10) ? ('0' + (lb & 0xF)) : ('A' + (lb & 0xF) - 10));
+		}
+		buf[n++] = ' ';
+		buf[n++] = 'M';
 		buf[n++] = '=';
 		for (i2 = 7; i2 >= 0; i2--) {
-			buf[n++] = (char)('0' + ((raw >> i2) & 1));
+			buf[n++] = (char)('0' + ((m >> i2) & 1));
 		}
 		buf[n] = '\0';
 		gfx_text(0, 42, buf);
+		(void)raw;
+		(void)reg;
 	}
 
 	if (track_ok() == 0) {

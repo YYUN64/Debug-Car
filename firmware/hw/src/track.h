@@ -28,6 +28,8 @@ int track_count(void);
 /* 1 = 最近一次 I2C 读取成功（拿来判断模块接线/地址对不对） */
 int track_read_reg(int reg);       /* 读任意寄存器（调试扫描用） */
 int track_raw(void);               /* 模块原始字节（调试：核对位序/极性） */
+int track_rx_count(void);          /* 累计收到的字节数（调试 UART） */
+int track_last_byte(void);         /* 最近收到的字节，-1 = 没收到过 */
 int track_ok(void);
 
 #endif /* TRACK_H */
