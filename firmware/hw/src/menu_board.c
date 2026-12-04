@@ -56,7 +56,7 @@ static void draw_track_bar(void)
 			buf[n++] = (char)('0' + ((m >> i2) & 1));
 		}
 		buf[n] = '\0';
-		gfx_text(0, 40, buf);
+		gfx_text(0, 38, buf);
 	}
 
 	if (track_ok() == 0) {

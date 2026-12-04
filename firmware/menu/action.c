@@ -68,11 +68,6 @@ void do_action(int oled, int arrow) {
 			follow_stop();
 			printf("  >> 巡线停止\n");
 		}
-		else if(arrow == 2) {
-			if(motor_speed == 100) motor_speed = 60;
-			else motor_speed += 10;
-			printf("  >> 速度 = %d\n", motor_speed);
-		}
 		break;
 
 		// 拓展功能
