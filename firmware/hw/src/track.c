@@ -35,13 +35,26 @@ static uint8_t s_raw = 0;   /* 模块返回的原始字节，调试用 */
 
 /* ---------------- 软件 I2C（PB10/PB11），~100kHz ---------------- */
 
-/* 8MHz 下每圈约 5~8 个周期：30 圈 ≈ 20µs → SCL 约 25kHz
- * 之前 6 圈（约 150kHz+）太快，模块前两位跟不上，导致数据整体右移 2 位 */
+/* 8MHz，每圈约 5~8 个周期：12 圈 ≈ 8µs，SCL 约 60kHz */
 static void dly(void)
 {
 	volatile int i;
-	for (i = 0; i < 30; i++) {
+	for (i = 0; i < 12; i++) {
 	}
+}
+
+/* 释放 SCL 后等模块真的把它放开（支持时钟拉伸），超时返回 0 */
+static int scl_wait_high(void)
+{
+	int t = 2000;
+
+	while ((GPIOB->IDR & (1U << G_SCL_PIN)) == 0U) {
+		if (--t <= 0) {
+			return 0;
+		}
+	}
+
+	return 1;
 }
 
 static void scl(int high)
@@ -122,7 +135,9 @@ static uint8_t read_byte(int ack)
 
 	sda_input(); dly();
 	for (i = 0; i < 8; i++) {
-		scl(1); dly();
+		scl(1);
+		(void)scl_wait_high();     /* 等模块放开 SCL，否则会读到上一位 */
+		dly();
 		b = (uint8_t)((b << 1) | (((GPIOB->IDR & (1U << G_SDA_PIN)) != 0U) ? 1 : 0));
 		scl(0); dly();
 	}
