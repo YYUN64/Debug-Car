@@ -1,101 +1,162 @@
 /**
   ******************************************************************************
   * @file    track.c
-  * @brief   八路灰度：**IO 直读模式**（模块板上的 X1~X8 数字输出脚）
+  * @brief   八路灰度：I2C（模块 0x12，寄存器 0x30），软件 I2C 在 PB10/PB11
   *
-  * 为什么用 IO：I2C 读出来一直错位、串口模块不吐帧，IO 模式不需要任何协议，
-  * 只读电平，最不容易出问题。
+  * 关键实测（2026-12-04，三速对比）：
+  *   dly=6（约 150kHz）→ 模块跟不上，丢前两位（X1 跑到 bit5、X7/X8 消失）
+  *   dly=20（约 38kHz）→ 8 位完整、逐路对应
+  *   所以速度必须慢，别为了“快”把它调小。
   *
-  * 接法（从左到右 X1..X8）：
-  *   X1 → PB3      X5 → PA4
-  *   X2 → PB4      X6 → PA5
-  *   X3 → PB2      X7 → PB0
-  *   X4 → PA15     X8 → PB1
-  *
-  * 电平：模块 5V 供电时输出 5V。PB3/PB4/PB2/PA15 是 5V 耐压（FT），
-  *       PA4/PA5/PB0/PB1 不耐 5V —— 模块能 3.3V 供电就全部安全；
-  *       若必须 5V，后四路各加 2k/3k 分压。
-  *
-  * 极性：TRACK_BLACK_IS_ONE = 1 表示读到高电平是黑线（按实测调整这个宏即可）。
+  * 协议：地址 0x12；读寄存器 0x30 得 1 字节
+  *       bit7..bit0 = X1..X8；1 = 白底，0 = 黑线
+  * 本文件统一成：bit0 = X1 最左 … bit7 = X8 最右，1 = 压黑线。
   ******************************************************************************
   */
 
 #include "track.h"
 #include "regs.h"
 
-#define TRACK_BLACK_IS_ONE   1      /* 1 = 高电平是黑线；反了就改 0 */
+#define IR_ADDR       0x12U
+#define IR_REG_DATA   0x30U
+#define IR_REG_ADJUST 0x01U
 
-typedef struct {
-	int port;      /* 0 = GPIOA，1 = GPIOB */
-	int pin;
-} trk_pin_t;
+#define G_SCL_PIN     10U      /* PB10 */
+#define G_SDA_PIN     11U      /* PB11 */
 
-/* X1..X8 */
-static const trk_pin_t k_pins[8] = {
-	{ 1, 3 },    /* X1 → PB3  */
-	{ 1, 4 },    /* X2 → PB4  */
-	{ 1, 2 },    /* X3 → PB2  */
-	{ 0, 15 },   /* X4 → PA15 */
-	{ 0, 4 },    /* X5 → PA4  */
-	{ 0, 5 },    /* X6 → PA5  */
-	{ 1, 0 },    /* X7 → PB0  */
-	{ 1, 1 },    /* X8 → PB1  */
-};
+#define I2C_DLY_LOOPS 20       /* ≈38kHz；改小会丢位！ */
 
-static void pin_input(int port, int pin)
+static int s_ok = 0;
+static int s_raw = 0;
+
+static void dly(void)
 {
-	if (port == 0) {
-		if (pin < 8) {
-			GPIOA->CRL = (GPIOA->CRL & ~(0xFU << (pin * 4))) | (0x4U << (pin * 4));
-		}
-		else {
-			GPIOA->CRH = (GPIOA->CRH & ~(0xFU << ((pin - 8) * 4))) | (0x4U << ((pin - 8) * 4));
-		}
-	}
-	else {
-		if (pin < 8) {
-			GPIOB->CRL = (GPIOB->CRL & ~(0xFU << (pin * 4))) | (0x4U << (pin * 4));
-		}
-		else {
-			GPIOB->CRH = (GPIOB->CRH & ~(0xFU << ((pin - 8) * 4))) | (0x4U << ((pin - 8) * 4));
-		}
+	volatile int i;
+	for (i = 0; i < I2C_DLY_LOOPS; i++) {
 	}
 }
 
-static int pin_get(int port, int pin)
+static void scl(int h)
 {
-	uint32_t idr = (port == 0) ? GPIOA->IDR : GPIOB->IDR;
+	if (h) GPIOB->BSRR = (1U << G_SCL_PIN);
+	else   GPIOB->BRR  = (1U << G_SCL_PIN);
+}
 
-	return (int)((idr >> pin) & 1U);
+static void sda(int h)
+{
+	if (h) GPIOB->BSRR = (1U << G_SDA_PIN);
+	else   GPIOB->BRR  = (1U << G_SDA_PIN);
+}
+
+static void sda_in(void)
+{
+	GPIOB->BSRR = (1U << G_SDA_PIN);
+	GPIOB->CRH  = (GPIOB->CRH & ~(0xFU << 12)) | (0x8U << 12);
+}
+
+static void sda_out(void)
+{
+	GPIOB->CRH  = (GPIOB->CRH & ~(0xFU << 12)) | (0x6U << 12);
+	GPIOB->BSRR = (1U << G_SDA_PIN);
+}
+
+static void bus_init(void)
+{
+	GPIOB->BSRR = (1U << G_SCL_PIN) | (1U << G_SDA_PIN);
+	GPIOB->CRH  = (GPIOB->CRH & ~0xFF00UL) | 0x6600UL;   /* PB10/PB11 开漏 */
+}
+
+static void i2c_start(void) { sda(1); dly(); scl(1); dly(); sda(0); dly(); scl(0); dly(); }
+static void i2c_stop(void)  { sda(0); dly(); scl(1); dly(); sda(1); dly(); }
+
+static int wr(uint8_t b)
+{
+	int i;
+	int ack;
+
+	for (i = 0; i < 8; i++) {
+		if (b & 0x80U) sda(1); else sda(0);
+		dly(); scl(1); dly(); scl(0); dly();
+		b = (uint8_t)(b << 1);
+	}
+
+	sda_in(); dly();
+	scl(1); dly();
+	ack = ((GPIOB->IDR & (1U << G_SDA_PIN)) == 0U) ? 1 : 0;
+	scl(0); dly();
+	sda_out(); dly();
+
+	return ack;
+}
+
+static uint8_t rd(int ack)
+{
+	uint8_t b = 0;
+	int i;
+
+	sda_in(); dly();
+	for (i = 0; i < 8; i++) {
+		scl(1); dly();
+		b = (uint8_t)((b << 1) | (((GPIOB->IDR & (1U << G_SDA_PIN)) != 0U) ? 1 : 0));
+		scl(0); dly();
+	}
+
+	sda_out();
+	if (ack) GPIOB->BRR  = (1U << G_SDA_PIN);
+	else     GPIOB->BSRR = (1U << G_SDA_PIN);
+	dly(); scl(1); dly(); scl(0); dly();
+	GPIOB->BSRR = (1U << G_SDA_PIN);
+
+	return b;
 }
 
 void track_init(void)
 {
-	int i;
-
-	for (i = 0; i < 8; i++) {
-		pin_input(k_pins[i].port, k_pins[i].pin);
-	}
+	bus_init();
 }
 
 void track_calibrate(int mode)
 {
-	(void)mode;      /* IO 模式没有软件校准，用模块上的 KEY1 */
+	uint8_t v = mode ? 1U : 0U;
+
+	i2c_start();
+	if (!wr((uint8_t)(IR_ADDR << 1)))     { i2c_stop(); return; }
+	if (!wr(IR_REG_ADJUST))               { i2c_stop(); return; }
+	wr(v);
+	i2c_stop();
 }
 
 int track_mask(void)
 {
-	int i;
+	uint8_t raw = 0;
 	int m = 0;
+	int i;
 
+	i2c_start();
+	if (!wr((uint8_t)(IR_ADDR << 1)) || !wr(IR_REG_DATA)) {
+		i2c_stop();
+		s_ok = 0;
+		return 0;
+	}
+
+	i2c_start();                       /* 重复起始 */
+	if (!wr((uint8_t)((IR_ADDR << 1) | 1U))) {
+		i2c_stop();
+		s_ok = 0;
+		return 0;
+	}
+
+	raw = rd(0);
+	i2c_stop();
+
+	s_ok = 1;
+	s_raw = raw;
+
+	/* 官方：bit7..bit0 = X1..X8，0 = 黑线
+	 * 统一成 bit0 = X1，1 = 压黑线 → 取反并倒序 */
 	for (i = 0; i < 8; i++) {
-		int v = pin_get(k_pins[i].port, k_pins[i].pin);
-
-		if (TRACK_BLACK_IS_ONE) {
-			if (v) m |= (1 << i);
-		}
-		else {
-			if (!v) m |= (1 << i);
+		if (((raw >> (7 - i)) & 1U) == 0U) {
+			m |= (1 << i);
 		}
 	}
 
@@ -138,7 +199,7 @@ int track_position(void)
 
 /* 兼容旧接口 */
 int track_read_reg(int reg)   { (void)reg; return -1; }
-int track_raw(void)           { return track_mask(); }
-int track_ok(void)            { return 1; }
+int track_raw(void)           { return s_raw; }
+int track_ok(void)            { return s_ok; }
 int track_frames(void)        { return 0; }
 void track_keepalive(void)    { }

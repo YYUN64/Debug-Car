@@ -39,25 +39,16 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试：两行短串（ASCII 每字符 8px，一行最多 16 字符） */
+	/* 调试：R= 模块原始字节，M= 解码后的掩码（都 8 位） */
 	{
 		char buf[16];
 		int raw = track_raw();
 		int n = 0;
 		int i2;
 
-		int fr = track_frames();
-
-		buf[n++] = 'F';
-		buf[n++] = '=';
-		buf[n++] = (char)('0' + (fr / 1000) % 10);
-		buf[n++] = (char)('0' + (fr / 100) % 10);
-		buf[n++] = (char)('0' + (fr / 10) % 10);
-		buf[n++] = (char)('0' + fr % 10);
-		buf[n++] = ' ';
 		buf[n++] = 'R';
 		buf[n++] = '=';
-		for (i2 = 3; i2 >= 0; i2--) {
+		for (i2 = 7; i2 >= 0; i2--) {
 			buf[n++] = (char)('0' + ((raw >> i2) & 1));
 		}
 		buf[n] = '\0';
