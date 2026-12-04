@@ -36,7 +36,6 @@ int main(void) {
 	uint32_t last_run_draw = 0;
 	uint32_t last_enc = 0;
 	uint32_t last_hb = 0;
-	uint32_t last_trk = 0;
 	int key;
 	int led1_now = -1;
 	int led2_now = -1;
@@ -59,18 +58,6 @@ int main(void) {
 		if (now - last_enc >= 1) {
 			last_enc = now;
 			encoder_update();
-		}
-
-		track_keepalive();
-
-		/* 没跑车时每 500ms 打一行灰度原始值，方便拔掉 OLED 对比 */
-		if (follow_running() == 0 && now - last_trk >= 500) {
-			last_trk = now;
-			uart_puts("trk ");
-			uart_put_int(track_raw());
-			uart_puts(" ok=");
-			uart_put_int(track_ok());
-			uart_puts("\r\n");
 		}
 
 		/* 没在跑车时每秒一个心跳，确认串口通 */

@@ -39,34 +39,8 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试：R= 模块原始字节，M= 解码后的掩码（都 8 位） */
-	{
-		char buf[16];
-		int raw = track_raw();
-		int n = 0;
-		int i2;
-
-		buf[n++] = 'R';
-		buf[n++] = '=';
-		for (i2 = 7; i2 >= 0; i2--) {
-			buf[n++] = (char)('0' + ((raw >> i2) & 1));
-		}
-		buf[n] = '\0';
-		gfx_text(0, 26, buf);
-
-		/* M 按 X1..X8 从左到右显示，和下面 8 格的顺序一致 */
-		n = 0;
-		buf[n++] = 'M';
-		buf[n++] = '=';
-		for (i2 = 0; i2 < 8; i2++) {
-			buf[n++] = (char)('0' + ((m >> i2) & 1));
-		}
-		buf[n] = '\0';
-		gfx_text(0, 38, buf);
-	}
-
 	if (track_ok() == 0) {
-		gfx_text(80, 42, "NO SENSOR");
+		gfx_text(0, 40, "NO SENSOR");      /* I2C 读不到时提示 */
 	}
 }
 
