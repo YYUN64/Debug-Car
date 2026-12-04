@@ -28,6 +28,7 @@
 #define G_SDA_PIN     11U      /* PB11 */
 
 static int s_ok = 0;
+static uint8_t s_raw = 0;   /* 模块返回的原始字节，调试用 */
 
 /* ---------------- 软件 I2C（PB10/PB11），~100kHz ---------------- */
 
@@ -164,6 +165,7 @@ int track_mask(void)
 	raw = read_byte(0);
 	stop();
 	s_ok = 1;
+	s_raw = raw;
 
 	/* 实测：模块 bit0 才是物理最左侧，和例程注释相反 → 直接照抄位序 */
 	m = raw;
@@ -204,6 +206,11 @@ int track_position(void)
 	}
 
 	return (sum * 20 / n) - 70;   /* 约 ±42 */
+}
+
+int track_raw(void)
+{
+	return (int)s_raw;
 }
 
 int track_ok(void)

@@ -38,9 +38,31 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 底部标注：I2C 读不到时提示 */
+	/* 调试：显示模块原始字节和解读后的掩码，用来核对位序与极性 */
+	{
+		char buf[24];
+		int raw = track_raw();
+		int mk = m;
+		int n = 0;
+		int i2;
+
+		buf[n++] = 'R';
+		buf[n++] = '=';
+		for (i2 = 7; i2 >= 0; i2--) {
+			buf[n++] = (char)('0' + ((raw >> i2) & 1));
+		}
+		buf[n++] = ' ';
+		buf[n++] = 'M';
+		buf[n++] = '=';
+		for (i2 = 7; i2 >= 0; i2--) {
+			buf[n++] = (char)('0' + ((mk >> i2) & 1));
+		}
+		buf[n] = '\0';
+		gfx_text(0, 42, buf);
+	}
+
 	if (track_ok() == 0) {
-		gfx_text(8, 42, "NO SENSOR");
+		gfx_text(80, 42, "NO SENSOR");
 	}
 }
 

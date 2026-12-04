@@ -26,6 +26,7 @@ int track_position(void);
 int track_count(void);
 
 /* 1 = 最近一次 I2C 读取成功（拿来判断模块接线/地址对不对） */
+int track_raw(void);               /* 模块原始字节（调试：核对位序/极性） */
 int track_ok(void);
 
 #endif /* TRACK_H */
