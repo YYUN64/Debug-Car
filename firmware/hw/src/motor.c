@@ -17,7 +17,7 @@
 #define MOTOR_DEADBAND  40      /* 低于这个占空比电机不转，防止嗡嗡响 */
 
 /* 方向微调：哪一侧往后跑，就把对应的改成 1（等价于把 IN1/IN2 对调，不用改接线） */
-#define MOTOR_SWAP_L    1   /* 实测：左轮方向与指令相反，这里取反 */
+#define MOTOR_SWAP_L    0
 #define MOTOR_SWAP_R    0
 
 /*
