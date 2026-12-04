@@ -99,6 +99,7 @@ typedef struct
 /* ---------------- 外设基地址 ---------------- */
 
 #define RCC      ((RCC_TypeDef *)      0x40021000UL)
+#define AFIO     ((AFIO_TypeDef *)     0x40010000UL)
 #define GPIOA    ((GPIO_TypeDef *)     0x40010800UL)
 #define GPIOB    ((GPIO_TypeDef *)     0x40010C00UL)
 #define GPIOC    ((GPIO_TypeDef *)     0x40011000UL)
@@ -147,6 +148,15 @@ typedef struct
 
 /* USART1（调试串口，PA9=TX / PA10=RX） */
 #define USART_SR_TXE            (1UL << 7)
+/* AFIO：SWJ_CFG 在 MAPR 的 bit26:24，写 010 = 关 JTAG、保留 SWD（PB3/PB4/PA15 变普通 IO） */
+typedef struct {
+	volatile uint32_t EVCR;
+	volatile uint32_t MAPR;
+	volatile uint32_t EXTICR[4];
+} AFIO_TypeDef;
+
+#define AFIO_SWJ_JTAG_OFF_SWD_ON (0x2UL << 24)
+
 #define USART_CR1_RE            (1UL << 2)
 #define USART_CR1_TE            (1UL << 3)
 #define USART_CR1_UE            (1UL << 13)
