@@ -165,14 +165,26 @@ int track_mask(void)
 	int i;
 
 	start();
-	if (!write_byte((uint8_t)(IR_ADDR << 1))) { stop(); s_ok = 0; return 0; }
-	if (!write_byte(IR_REG_DATA))             { stop(); s_ok = 0; return 0; }
-	start();
-	if (!write_byte((uint8_t)((IR_ADDR << 1) | 1U))) { stop(); s_ok = 0; return 0; }
-	raw = read_byte(0);
-	stop();
-	s_ok = 1;
-	s_raw = raw;
+	if (!write_byte((uint8_t)(IR_ADDR << 1)) ||
+	    !write_byte(IR_REG_DATA)) {
+		stop();
+		s_ok = 0;
+		raw = 0;                  /* 读失败也别丢下 X7/X8 两路 GPIO */
+	}
+	else {
+		start();
+		if (!write_byte((uint8_t)((IR_ADDR << 1) | 1U))) {
+			stop();
+			s_ok = 0;
+			raw = 0;
+		}
+		else {
+			raw = read_byte(0);
+			stop();
+			s_ok = 1;
+			s_raw = raw;
+		}
+	}
 
 	/* 实测（2026-12-04，共地后）：
 	 *   白底      raw = 1100 0000
