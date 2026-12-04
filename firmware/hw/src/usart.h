@@ -16,4 +16,7 @@ void uart_putc(int c);
 void uart_puts(const char *s);
 void uart_put_int(int v);
 
+/** @brief 非阻塞收一个字节，没有数据返回 -1 */
+int  uart_getc(void);
+
 #endif /* USART_H */

@@ -35,6 +35,14 @@ void uart_puts(const char *s) {
 	}
 }
 
+/* 非阻塞收一个字节：没有数据返回 -1 */
+int uart_getc(void) {
+	if ((USART1->SR & USART_SR_RXNE) == 0U) {
+		return -1;
+	}
+	return (int)(USART1->DR & 0xFFU);
+}
+
 void uart_put_int(int v) {
 	char buf[12];
 	int i = 0;

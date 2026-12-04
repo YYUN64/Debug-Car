@@ -1,182 +1,122 @@
 /**
   ******************************************************************************
   * @file    track.c
-  * @brief   八路灰度（YAHBOOM YB-MUX04-2.0，I2C 地址 0x12）
+  * @brief   八路灰度：**串口模式**（模块 TX → PA10，115200）
   *
-  * 接线（见 STM32 引脚说明）：
-  *   模块 SCL → PB10（开漏输出，5V 耐压）
-  *   模块 SDA → PB11（开漏输出，5V 耐压）
-  *   模块 VCC → 5V（模块只支持 5V），GND 共地
-  *   **独立总线**，不和 OLED（PB8/PB9，3.3V）共用，避免 5V 上拉打坏屏。
+  * 串口协议（官方）：
+  *   发 "$0,0,1#"  → 模块持续输出数字帧
+  *   发 "$0,1,0#"  → 模拟帧；"$0,1,1#" → 两种都发
+  *   发 "$1,0,0#"  → 进入校准
+  *   数字帧格式： $D,x1:1,x2:0,x3:0,x4:0,x5:0,x6:0,x7:1,x8:1,#
+  *                每位 1 = 白底，0 = 黑线（官方定义）
   *
-  * 协议（厂家例程 bsp_IR_i2c.c）：
-  *   写寄存器 0x01 = 1 → 进入校准；= 0 → 退出
-  *   读寄存器 0x30    → 1 字节，bit7 = X1（最左） … bit0 = X8（最右）
+  * 本文件统一成：bit0 = X1 最左 … bit7 = X8 最右，1 = 压黑线。
   *
-  * 本文件统一成：bit0 = 最左 … bit7 = 最右，1 = 压在黑线上。
+  * 切换回 I2C 版本：把 TRACK_USE_UART 改成 0（track_i2c.c 里的代码保留在 git 历史里）。
   ******************************************************************************
   */
 
 #include "track.h"
-#include "regs.h"
+#include "usart.h"
 
-#define IR_ADDR       0x12U
-#define IR_REG_DATA   0x30U
-#define IR_REG_ADJUST 0x01U
+#define TRACK_USE_UART        1    /* 1 = 串口，0 = I2C（当前 I2C 只测出 6 路） */
 
-#define G_SCL_PIN     10U      /* PB10 */
-#define G_SDA_PIN     11U      /* PB11 */
+/* 模块报的是“1=白”，我们要“1=黑”，所以取反 */
+#define TRACK_INVERT         1
 
 static int s_ok = 0;
-static uint8_t s_raw = 0;   /* 模块返回的原始字节，调试用 */
+static int s_mask = 0;
+static int s_raw = 0;           /* 最近一帧的原始 8 位（bit0 = x1 的原始值，方便调试） */
 
-/* ---------------- 软件 I2C（PB10/PB11），~100kHz ---------------- */
+#if TRACK_USE_UART
 
-static void dly(void)
-{
-	volatile int i;
-	for (i = 0; i < 6; i++) {
-	}
-}
+static char s_buf[80];
+static int  s_len = 0;
 
-static void scl(int high)
-{
-	if (high) GPIOB->BSRR = (1U << G_SCL_PIN);
-	else      GPIOB->BRR  = (1U << G_SCL_PIN);
-}
-
-static void sda(int high)
-{
-	if (high) GPIOB->BSRR = (1U << G_SDA_PIN);
-	else      GPIOB->BRR  = (1U << G_SDA_PIN);
-}
-
-/* SDA 切成上拉输入（读从机时用）；位段 = (pin%8)*4，PB11 → CRH bits 12~15 */
-static void sda_input(void)
-{
-	GPIOB->BSRR = (1U << G_SDA_PIN);
-	GPIOB->CRH  = (GPIOB->CRH & ~(0xFU << 12)) | (0x8U << 12);
-}
-
-static void sda_output(void)
-{
-	GPIOB->CRH  = (GPIOB->CRH & ~(0xFU << 12)) | (0x6U << 12);
-	GPIOB->BSRR = (1U << G_SDA_PIN);
-}
-
-static void i2c_init_bus(void)
-{
-	/* PB10 / PB11：开漏输出（0x6），PB10 → CRH bits 8~11，PB11 → bits 12~15 */
-	GPIOB->BSRR = (1U << G_SCL_PIN) | (1U << G_SDA_PIN);
-	GPIOB->CRH  = (GPIOB->CRH & ~0xFF00UL) | 0x6600UL;
-}
-
-static void start(void)
-{
-	sda(1); dly();
-	scl(1); dly();
-	sda(0); dly();
-	scl(0); dly();
-}
-
-static void stop(void)
-{
-	sda(0); dly();
-	scl(1); dly();
-	sda(1); dly();
-}
-
-static int write_byte(uint8_t b)
+/* 从缓冲区里解析 "$D,x1:0,...#"；成功返回 1 */
+static int parse_frame(char *f)
 {
 	int i;
-	int ack;
+	int mask = 0;
 
-	for (i = 0; i < 8; i++) {
-		if (b & 0x80U) sda(1);
-		else           sda(0);
-		dly();
-		scl(1); dly();
-		scl(0); dly();
-		b = (uint8_t)(b << 1);
+	/* 必须是以 'D' 开头的数字帧 */
+	if (f[0] != 'D') {
+		return 0;
 	}
 
-	/* 读 ACK */
-	sda_input(); dly();
-	scl(1); dly();
-	ack = ((GPIOB->IDR & (1U << G_SDA_PIN)) == 0U) ? 1 : 0;
-	scl(0); dly();
-	sda_output(); dly();
+	for (i = 0; i < 8; i++) {
+		char *p = f;
+		int v = 0;
 
-	return ack;
+		/* 找 "xN:"：N = i+1 */
+		while (*p != '\0') {
+			if (p[0] == 'x' && p[1] == (char)('1' + i) && p[2] == ':') {
+				v = (p[3] == '1') ? 1 : 0;
+				break;
+			}
+			p++;
+		}
+
+		if (*p == '\0') {
+			return 0;          /* 这一路没找到，整帧作废 */
+		}
+
+#if TRACK_INVERT
+		if (v == 0) {
+			mask |= (1 << i);  /* 模块说 0 = 黑 */
+		}
+#else
+		if (v != 0) {
+			mask |= (1 << i);
+		}
+#endif
+	}
+
+	s_mask = mask;
+	s_ok = 1;
+
+	return 1;
 }
 
-static uint8_t read_byte(int ack)
+static void poll_uart(void)
 {
-	uint8_t b = 0;
-	int i;
+	int c;
 
-	sda_input(); dly();
-	for (i = 0; i < 8; i++) {
-		scl(1); dly();
-		b = (uint8_t)((b << 1) | (((GPIOB->IDR & (1U << G_SDA_PIN)) != 0U) ? 1 : 0));
-		scl(0); dly();
+	while ((c = uart_getc()) >= 0) {
+		if (c == '$') {
+			s_len = 0;                 /* 新帧开始 */
+		}
+		else if (c == '#') {
+			s_buf[s_len] = '\0';
+			parse_frame(s_buf);
+			s_len = 0;
+		}
+		else if (s_len < (int)sizeof(s_buf) - 1) {
+			s_buf[s_len++] = (char)c;
+		}
 	}
-
-	sda_output();
-	if (ack) GPIOB->BRR  = (1U << G_SDA_PIN);
-	else     GPIOB->BSRR = (1U << G_SDA_PIN);
-	dly();
-	scl(1); dly();
-	scl(0); dly();
-	GPIOB->BSRR = (1U << G_SDA_PIN);
-
-	return b;
 }
-
-/* ---------------- 模块操作 ---------------- */
 
 void track_init(void)
 {
-	i2c_init_bus();
+	s_len = 0;
+	s_ok = 0;
+	s_mask = 0;
+
+	uart_puts("$0,0,1#");    /* 让模块开始输出数字帧 */
 }
 
 void track_calibrate(int mode)
 {
-	uint8_t v = mode ? 1U : 0U;
-
-	start();
-	if (!write_byte((uint8_t)(IR_ADDR << 1))) { stop(); return; }
-	if (!write_byte(IR_REG_ADJUST))           { stop(); return; }
-	write_byte(v);
-	stop();
+	if (mode) {
+		uart_puts("$1,0,0#");     /* 进入校准：按模块说明在黑白底上各短按 KEY */
+	}
 }
 
 int track_mask(void)
 {
-	uint8_t raw = 0;
-	int m = 0;
-	int i;
-
-	start();
-	if (!write_byte((uint8_t)(IR_ADDR << 1))) { stop(); s_ok = 0; return 0; }
-	if (!write_byte(IR_REG_DATA))             { stop(); s_ok = 0; return 0; }
-	start();
-	if (!write_byte((uint8_t)((IR_ADDR << 1) | 1U))) { stop(); s_ok = 0; return 0; }
-	raw = read_byte(0);
-	stop();
-	s_ok = 1;
-	s_raw = raw;
-
-	/* 实测位序：物理 X1 = bit5、X2 = bit4 … X6 = bit0（bit7/bit6 恒 1，X7/X8 未验证）
-	 * 统一成：bit0 = X1 最左 … bit5 = X6 最右，1 = 压黑线（实测 黑=1） */
-	m = 0;
-	for (i = 0; i < 6; i++) {
-		if ((raw >> (5 - i)) & 1U) {
-			m |= (1 << i);
-		}
-	}
-
-	return m;
+	poll_uart();
+	return s_mask;
 }
 
 int track_count(void)
@@ -185,7 +125,7 @@ int track_count(void)
 	int i;
 	int n = 0;
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < 8; i++) {
 		if ((m >> i) & 1) n++;
 	}
 
@@ -199,10 +139,10 @@ int track_position(void)
 	int n = 0;
 	int sum = 0;
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < 8; i++) {
 		if ((m >> i) & 1) {
 			n++;
-			sum += i;              /* 0..5，中心 2.5 */
+			sum += i;
 		}
 	}
 
@@ -210,31 +150,23 @@ int track_position(void)
 		return 99;
 	}
 
-	/* (sum/n - 2.5) × 16 ≈ ±40，和原来同一量级 */
-	return (sum * 32 / n) - 80;
+	return (sum * 20 / n) - 70;      /* 约 ±42 */
 }
 
 int track_read_reg(int reg)
 {
-	uint8_t v = 0;
-
-	start();
-	if (!write_byte((uint8_t)(IR_ADDR << 1))) { stop(); return -1; }
-	if (!write_byte((uint8_t)reg))             { stop(); return -1; }
-	start();
-	if (!write_byte((uint8_t)((IR_ADDR << 1) | 1U))) { stop(); return -1; }
-	v = read_byte(0);
-	stop();
-
-	return (int)v;
+	(void)reg;
+	return -1;                       /* 串口模式没有寄存器 */
 }
 
 int track_raw(void)
 {
-	return (int)s_raw;
+	return s_raw;
 }
 
 int track_ok(void)
 {
 	return s_ok;
 }
+
+#endif /* TRACK_USE_UART */

@@ -147,6 +147,7 @@ typedef struct
 #define TIM_BDTR_MOE            (1UL << 15)
 
 /* USART1（调试串口，PA9=TX / PA10=RX） */
+#define USART_SR_RXNE           (1UL << 5)
 #define USART_SR_TXE            (1UL << 7)
 /* AFIO：SWJ_CFG 在 MAPR 的 bit26:24，写 010 = 关 JTAG、保留 SWD（PB3/PB4/PA15 变普通 IO） */
 typedef struct {
