@@ -46,9 +46,18 @@ static void draw_track_bar(void)
 		int n = 0;
 		int i2;
 
+		int fr = track_frames();
+
+		buf[n++] = 'F';
+		buf[n++] = '=';
+		buf[n++] = (char)('0' + (fr / 1000) % 10);
+		buf[n++] = (char)('0' + (fr / 100) % 10);
+		buf[n++] = (char)('0' + (fr / 10) % 10);
+		buf[n++] = (char)('0' + fr % 10);
+		buf[n++] = ' ';
 		buf[n++] = 'R';
 		buf[n++] = '=';
-		for (i2 = 7; i2 >= 0; i2--) {
+		for (i2 = 3; i2 >= 0; i2--) {
 			buf[n++] = (char)('0' + ((raw >> i2) & 1));
 		}
 		buf[n] = '\0';

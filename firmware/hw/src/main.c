@@ -61,6 +61,8 @@ int main(void) {
 			encoder_update();
 		}
 
+		track_keepalive();
+
 		/* 没跑车时每 500ms 打一行灰度原始值，方便拔掉 OLED 对比 */
 		if (follow_running() == 0 && now - last_trk >= 500) {
 			last_trk = now;
