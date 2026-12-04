@@ -208,6 +208,21 @@ int track_position(void)
 	return (sum * 20 / n) - 70;   /* 约 ±42 */
 }
 
+int track_read_reg(int reg)
+{
+	uint8_t v = 0;
+
+	start();
+	if (!write_byte((uint8_t)(IR_ADDR << 1))) { stop(); return -1; }
+	if (!write_byte((uint8_t)reg))             { stop(); return -1; }
+	start();
+	if (!write_byte((uint8_t)((IR_ADDR << 1) | 1U))) { stop(); return -1; }
+	v = read_byte(0);
+	stop();
+
+	return (int)v;
+}
+
 int track_raw(void)
 {
 	return (int)s_raw;

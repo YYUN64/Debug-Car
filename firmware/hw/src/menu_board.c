@@ -10,6 +10,7 @@
 #include "oled.h"
 #include "track.h"
 #include "follow.h"
+#include "hw.h"   /* millis */
 
 /* 巡线屏（第 3 屏）底部：5 个格子，实心 = 这一路压黑线 */
 static void draw_track_bar(void)
@@ -38,24 +39,26 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试：显示模块原始字节和解读后的掩码，用来核对位序与极性 */
+	/* 调试：每 2 秒轮询一个寄存器 0x30~0x37，找出哪一位跟着哪一路变 */
 	{
 		char buf[24];
-		int raw = track_raw();
-		int mk = m;
+		int reg = 0x30 + (int)((millis() / 2000U) % 8U);
+		int raw = track_read_reg(reg);
 		int n = 0;
 		int i2;
 
+		if (raw < 0) {
+			raw = 0;
+		}
+
+		buf[n++] = '0';
+		buf[n++] = 'x';
+		buf[n++] = (char)(((reg & 0xF) < 10) ? ('0' + (reg & 0xF)) : ('A' + (reg & 0xF) - 10));
+		buf[n++] = ' ';
 		buf[n++] = 'R';
 		buf[n++] = '=';
 		for (i2 = 7; i2 >= 0; i2--) {
 			buf[n++] = (char)('0' + ((raw >> i2) & 1));
-		}
-		buf[n++] = ' ';
-		buf[n++] = 'M';
-		buf[n++] = '=';
-		for (i2 = 7; i2 >= 0; i2--) {
-			buf[n++] = (char)('0' + ((mk >> i2) & 1));
 		}
 		buf[n] = '\0';
 		gfx_text(0, 42, buf);
