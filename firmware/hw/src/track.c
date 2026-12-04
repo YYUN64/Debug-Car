@@ -1,131 +1,105 @@
 /**
   ******************************************************************************
   * @file    track.c
-  * @brief   八路灰度：**串口模式**（模块 TX → PA10，115200 8N1）
+  * @brief   八路灰度：**IO 直读模式**（模块板上的 X1~X8 数字输出脚）
   *
-  * 官方协议（厂家例程 app_usart.c）：
-  *   主控发 "$0,0,1#"      → 模块持续输出数字帧
-  *         "$0,1,0#"      → 模拟帧；"$0,1,1#" → 两种都发
-  *         "$1,0,0#"      → 进入校准（黑白采样仍按板上 KEY1）
-  *   数字帧： $D,x1:0,x2:0,x3:0,x4:0,x5:0,x6:0,x7:0,x8:0#
-  *            固定 43 字节，x1..x8 的值分别在偏移 6,11,16,21,26,31,36,41
-  *            1 = 白底，0 = 黑线
-  *   模拟帧： $A,x1:1000,...#（值长度可变，这里只做识别不解析）
+  * 为什么用 IO：I2C 读出来一直错位、串口模块不吐帧，IO 模式不需要任何协议，
+  * 只读电平，最不容易出问题。
   *
-  * 本文件统一成：bit0 = X1 最左 … bit7 = X8 最右，1 = 压黑线。
+  * 接法（从左到右 X1..X8）：
+  *   X1 → PB3      X5 → PA4
+  *   X2 → PB4      X6 → PA5
+  *   X3 → PB2      X7 → PB0
+  *   X4 → PA15     X8 → PB1
+  *
+  * 电平：模块 5V 供电时输出 5V。PB3/PB4/PB2/PA15 是 5V 耐压（FT），
+  *       PA4/PA5/PB0/PB1 不耐 5V —— 模块能 3.3V 供电就全部安全；
+  *       若必须 5V，后四路各加 2k/3k 分压。
+  *
+  * 极性：TRACK_BLACK_IS_ONE = 1 表示读到高电平是黑线（按实测调整这个宏即可）。
   ******************************************************************************
   */
 
 #include "track.h"
-#include "usart.h"
-#include "hw.h"
+#include "regs.h"
 
-#define TRACK_INVERT   1        /* 模块 0 = 黑线 → 取反成 1 = 黑 */
+#define TRACK_BLACK_IS_ONE   1      /* 1 = 高电平是黑线；反了就改 0 */
 
-static int s_ok = 0;            /* 收到过有效数字帧 */
-static int s_mask = 0;
-static int s_raw = 0;           /* 原始 8 位（bit7 = x1 的原始值），调试用 */
-static int s_frames = 0;        /* 收到的有效数字帧数 */
-static int s_dir = -1;          /* PA10 的方向：配合调试 */
+typedef struct {
+	int port;      /* 0 = GPIOA，1 = GPIOB */
+	int pin;
+} trk_pin_t;
 
-static char s_buf[96];
-static int  s_len = 0;
-static int  s_in = 0;           /* 1 = 已见到 '$'，正在收帧 */
+/* X1..X8 */
+static const trk_pin_t k_pins[8] = {
+	{ 1, 3 },    /* X1 → PB3  */
+	{ 1, 4 },    /* X2 → PB4  */
+	{ 1, 2 },    /* X3 → PB2  */
+	{ 0, 15 },   /* X4 → PA15 */
+	{ 0, 4 },    /* X5 → PA4  */
+	{ 0, 5 },    /* X6 → PA5  */
+	{ 1, 0 },    /* X7 → PB0  */
+	{ 1, 1 },    /* X8 → PB1  */
+};
 
-/* 解析 "$D,x1:v,...#"：p 指向 '$'，n 是帧长度（含 '$'，不含 '#'） */
-static int parse_frame(const char *p, int n)
+static void pin_input(int port, int pin)
 {
-	int i;
-	int mask = 0;
-	int raw = 0;
-
-	if (n < 3 || p[0] != '$' || p[1] != 'D') {
-		return 0;
+	if (port == 0) {
+		if (pin < 8) {
+			GPIOA->CRL = (GPIOA->CRL & ~(0xFU << (pin * 4))) | (0x4U << (pin * 4));
+		}
+		else {
+			GPIOA->CRH = (GPIOA->CRH & ~(0xFU << ((pin - 8) * 4))) | (0x4U << ((pin - 8) * 4));
+		}
 	}
-
-	for (i = 0; i < 8; i++) {
-		int off = 6 + i * 5;      /* 官方固定偏移 */
-		int v;
-
-		if (off >= n) {
-			return 0;
+	else {
+		if (pin < 8) {
+			GPIOB->CRL = (GPIOB->CRL & ~(0xFU << (pin * 4))) | (0x4U << (pin * 4));
 		}
-
-		if (p[off - 3] != 'x' || p[off - 2] != (char)('1' + i) || p[off - 1] != ':') {
-			return 0;
+		else {
+			GPIOB->CRH = (GPIOB->CRH & ~(0xFU << ((pin - 8) * 4))) | (0x4U << ((pin - 8) * 4));
 		}
-
-		v = (p[off] == '1') ? 1 : 0;
-
-		raw = (raw << 1) | v;
-
-#if TRACK_INVERT
-		if (v == 0) {             /* 模块 0 = 黑线 */
-			mask |= (1 << i);
-		}
-#else
-		if (v != 0) {
-			mask |= (1 << i);
-		}
-#endif
 	}
-
-	s_mask = mask;
-	s_raw = raw;
-	s_ok = 1;
-	s_frames++;
-
-	return 1;
 }
 
-static void poll_uart(void)
+static int pin_get(int port, int pin)
 {
-	int c;
+	uint32_t idr = (port == 0) ? GPIOA->IDR : GPIOB->IDR;
 
-	while ((c = uart_getc()) >= 0) {
-		if (c == '$') {
-			s_in = 1;
-			s_len = 0;
-			s_buf[s_len++] = (char)c;
-		}
-		else if (s_in) {
-			if (c == '#') {
-				parse_frame(s_buf, s_len);
-				s_in = 0;
-			}
-			else if (s_len < (int)sizeof(s_buf) - 1) {
-				s_buf[s_len++] = (char)c;
-			}
-			else {
-				s_in = 0;         /* 太长，丢掉 */
-			}
-		}
-	}
+	return (int)((idr >> pin) & 1U);
 }
 
 void track_init(void)
 {
-	s_len = 0;
-	s_in = 0;
-	s_ok = 0;
-	s_mask = 0;
-	s_raw = 0;
-	s_frames = 0;
+	int i;
 
-	uart_puts("$0,0,1#");     /* 让模块开始输出数字帧 */
+	for (i = 0; i < 8; i++) {
+		pin_input(k_pins[i].port, k_pins[i].pin);
+	}
 }
 
 void track_calibrate(int mode)
 {
-	if (mode) {
-		uart_puts("$1,0,0#");
-	}
+	(void)mode;      /* IO 模式没有软件校准，用模块上的 KEY1 */
 }
 
 int track_mask(void)
 {
-	poll_uart();
-	return s_mask;
+	int i;
+	int m = 0;
+
+	for (i = 0; i < 8; i++) {
+		int v = pin_get(k_pins[i].port, k_pins[i].pin);
+
+		if (TRACK_BLACK_IS_ONE) {
+			if (v) m |= (1 << i);
+		}
+		else {
+			if (!v) m |= (1 << i);
+		}
+	}
+
+	return m;
 }
 
 int track_count(void)
@@ -162,47 +136,9 @@ int track_position(void)
 	return (sum * 20 / n) - 70;      /* 约 ±42 */
 }
 
-int track_read_reg(int reg)
-{
-	(void)reg;
-	return -1;                       /* 串口模式没有寄存器 */
-}
-
-int track_raw(void)
-{
-	return s_raw;
-}
-
-int track_ok(void)
-{
-	return s_ok;
-}
-
-int track_frames(void)
-{
-	return s_frames;
-}
-
-int track_rx_count(void)
-{
-	return s_frames;                 /* 复用：屏幕上显示收到多少帧 */
-}
-
-int track_last_byte(void)
-{
-	return s_dir;
-}
-
-/* 每隔一段时间重发一次命令，防止模块上电晚于我们 */
-void track_keepalive(void)
-{
-	static uint32_t last = 0;
-	uint32_t now = millis();
-
-	if (now - last > 1000) {
-		last = now;
-		if (s_frames == 0) {
-			uart_puts("$0,0,1#");
-		}
-	}
-}
+/* 兼容旧接口 */
+int track_read_reg(int reg)   { (void)reg; return -1; }
+int track_raw(void)           { return track_mask(); }
+int track_ok(void)            { return 1; }
+int track_frames(void)        { return 0; }
+void track_keepalive(void)    { }
