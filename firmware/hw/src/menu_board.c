@@ -39,20 +39,17 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试行：只看两件事——RX 收到多少字节、解出什么掩码（一行放得下） */
+	/* 调试行：R=模块原始字节，M=解码后的掩码（都是一行 8 位） */
 	{
 		char buf[24];
-		int rx = track_rx_count();
+		int raw = track_raw();
 		int n = 0;
 		int i2;
 
 		buf[n++] = 'R';
-		buf[n++] = 'X';
-		buf[n++] = (char)('0' + (rx / 10000) % 10);
-		buf[n++] = (char)('0' + (rx / 1000) % 10);
-		buf[n++] = (char)('0' + (rx / 100) % 10);
-		buf[n++] = (char)('0' + (rx / 10) % 10);
-		buf[n++] = (char)('0' + rx % 10);
+		for (i2 = 7; i2 >= 0; i2--) {
+			buf[n++] = (char)('0' + ((raw >> i2) & 1));
+		}
 		buf[n++] = ' ';
 		buf[n++] = 'M';
 		for (i2 = 7; i2 >= 0; i2--) {
