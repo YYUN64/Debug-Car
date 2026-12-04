@@ -54,10 +54,11 @@ static void draw_track_bar(void)
 		buf[n] = '\0';
 		gfx_text(0, 26, buf);
 
+		/* M 按 X1..X8 从左到右显示，和下面 8 格的顺序一致 */
 		n = 0;
 		buf[n++] = 'M';
 		buf[n++] = '=';
-		for (i2 = 7; i2 >= 0; i2--) {
+		for (i2 = 0; i2 < 8; i2++) {
 			buf[n++] = (char)('0' + ((m >> i2) & 1));
 		}
 		buf[n] = '\0';
