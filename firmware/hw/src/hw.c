@@ -10,9 +10,6 @@ void hw_init (void) {
 	                RCC_APB2ENR_AFIOEN;
 	(void)RCC->APB2ENR;
 
-	/* PB3/PB4 用来读灰度模块的 X7/X8：关 JTAG，保留 SWD（ST-Link 照常可用） */
-	AFIO->MAPR = (AFIO->MAPR & ~(0x7UL << 24)) | (0x2UL << 24);
-
 
 	/* ---- LED ---- */
 	// LED1 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
