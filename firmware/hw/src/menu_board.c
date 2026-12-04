@@ -39,50 +39,27 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试：每 2 秒轮询一个寄存器 0x30~0x37，找出哪一位跟着哪一路变 */
+	/* 调试行：只看两件事——RX 收到多少字节、解出什么掩码（一行放得下） */
 	{
-		char buf[32];
-		int reg = 0x30 + (int)((millis() / 2000U) % 8U);
-		int raw = track_read_reg(reg);
+		char buf[24];
+		int rx = track_rx_count();
 		int n = 0;
 		int i2;
 
-		if (raw < 0) {
-			raw = 0;
-		}
-
-		int rx = track_rx_count();
-		int lb = track_last_byte();
-
 		buf[n++] = 'R';
 		buf[n++] = 'X';
-		buf[n++] = '=';
 		buf[n++] = (char)('0' + (rx / 10000) % 10);
 		buf[n++] = (char)('0' + (rx / 1000) % 10);
 		buf[n++] = (char)('0' + (rx / 100) % 10);
 		buf[n++] = (char)('0' + (rx / 10) % 10);
 		buf[n++] = (char)('0' + rx % 10);
 		buf[n++] = ' ';
-		buf[n++] = 'B';
-		buf[n++] = '=';
-		if (lb < 0) {
-			buf[n++] = '-';
-			buf[n++] = '-';
-		}
-		else {
-			buf[n++] = (char)(((lb >> 4) < 10) ? ('0' + ((lb >> 4) & 0xF)) : ('A' + ((lb >> 4) & 0xF) - 10));
-			buf[n++] = (char)(((lb & 0xF) < 10) ? ('0' + (lb & 0xF)) : ('A' + (lb & 0xF) - 10));
-		}
-		buf[n++] = ' ';
 		buf[n++] = 'M';
-		buf[n++] = '=';
 		for (i2 = 7; i2 >= 0; i2--) {
 			buf[n++] = (char)('0' + ((m >> i2) & 1));
 		}
 		buf[n] = '\0';
-		gfx_text(0, 42, buf);
-		(void)raw;
-		(void)reg;
+		gfx_text(0, 40, buf);
 	}
 
 	if (track_ok() == 0) {
