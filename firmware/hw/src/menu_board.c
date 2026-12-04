@@ -29,6 +29,10 @@ static void draw_track_bar(void)
 			}
 		}
 		else {
+			/* 整块擦掉：只画上下边框会留下上次的实心，看着还是亮的 */
+			for (y = 50; y <= 60; y++) {
+				gfx_hline_off(x0, x0 + 12, y);
+			}
 			gfx_hline(x0, x0 + 12, 50);
 			gfx_hline(x0, x0 + 12, 60);
 		}

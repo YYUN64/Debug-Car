@@ -69,6 +69,20 @@ void gfx_hline(int x0, int x1, int y)
     }
 }
 
+void gfx_hline_off(int x0, int x1, int y)
+{
+    int x;
+
+    if (x1 < x0)
+    {
+        int t = x0; x0 = x1; x1 = t;
+    }
+    for (x = x0; x <= x1; x++)
+    {
+        gfx_pixel(x, y, 0);
+    }
+}
+
 void gfx_char(char ch, int x, int y)
 {
     if ((uint8_t)ch < 0x20U || (uint8_t)ch > 0x7FU)

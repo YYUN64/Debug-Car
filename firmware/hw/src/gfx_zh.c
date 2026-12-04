@@ -71,6 +71,20 @@ void gfx_hline(int x0, int x1, int y)
     }
 }
 
+void gfx_hline_off(int x0, int x1, int y)
+{
+    int x;
+
+    if (x1 < x0)
+    {
+        int t = x0; x0 = x1; x1 = t;
+    }
+    for (x = x0; x <= x1; x++)
+    {
+        gfx_pixel(x, y, 0);
+    }
+}
+
 /* ---------------- UTF-8 与字体查找 ---------------- */
 
 static uint32_t utf8_next(const char **ps)

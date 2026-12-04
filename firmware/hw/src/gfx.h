@@ -16,6 +16,7 @@
 void gfx_clear(void);
 void gfx_pixel(int x, int y, int on);
 void gfx_hline(int x0, int x1, int y);
+void gfx_hline_off(int x0, int x1, int y);   /* 把这条线擦掉（局部刷新用） */
 void gfx_char(char ch, int x, int y);
 
 /** @brief 一行文字占多少像素（每个字符 6 像素宽） */
