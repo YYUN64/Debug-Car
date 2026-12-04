@@ -98,16 +98,16 @@ static int clear_cnt = 0;
 static uint32_t lap_start = 0;
 static uint32_t lap_ms = 0;
 
-/* PB3 蜂鸣器：低电平触发，模块自己供电，这里只出电平（PB3 需先关 JTAG，见 hw_init） */
+/* PC13 蜂鸣器：低电平触发，模块自己供电，这里只出电平（PC13 空闲，不用关 JTAG） */
 static void buzzer_init(void) {
-	GPIOB->CRL = (GPIOB->CRL & ~(0xFU << 12)) | (0x2U << 12);   /* PB3 推挽输出 */
-	GPIOB->BSRR = (1U << 3);          /* 高电平 = 不响 */
+	GPIOC->CRH = (GPIOC->CRH & ~(0xFU << 20)) | (0x2U << 20);   /* PC13 推挽输出 */
+	GPIOC->BSRR = (1U << 13);         /* 高电平 = 不响 */
 }
 
 static void beep(int ms) {
-	GPIOB->BRR = (1U << 3);           /* 拉低 = 响 */
+	GPIOC->BRR = (1U << 13);          /* 拉低 = 响 */
 	delay_ms((uint32_t)ms);
-	GPIOB->BSRR = (1U << 3);          /* 拉高 = 停 */
+	GPIOC->BSRR = (1U << 13);         /* 拉高 = 停 */
 }
 
 static int slew(int now, int target, int step) {

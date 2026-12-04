@@ -5,13 +5,11 @@ static volatile uint32_t start_ms = 0;
 void SysTick_Handler(void) { start_ms++ ; } // 负责计时从开机到现在的时间
 // "& 与"  "| 或"  "~ 非"
 void hw_init (void) {
-	// 开 GPIOA、GPIOB、GPIOC 的时钟（方案 C：跑在朋友的车上）
+	// 开 GPIOA、GPIOB、GPIOC、AFIO 的时钟
 	RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_IOPBEN | RCC_APB2ENR_IOPCEN |
 	                RCC_APB2ENR_AFIOEN;
 	(void)RCC->APB2ENR;
 
-	/* PB3 要用作蜂鸣器：关 JTAG、保留 SWD（否则 PB3 是 JTDO） */
-	AFIO->MAPR = (AFIO->MAPR & ~(0x7UL << 24)) | AFIO_SWJ_JTAG_OFF_SWD_ON;
 
 	/* ---- LED ---- */
 	// LED1 = PB5（外接，高电平亮）：推挽输出，先输出低 = 灭
