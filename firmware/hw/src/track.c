@@ -165,12 +165,9 @@ int track_mask(void)
 	stop();
 	s_ok = 1;
 
-	/* 模块 bit7 = X1(最左) → 我们 bit0 = 最左 */
-	for (i = 0; i < 8; i++) {
-		if ((raw >> (7 - i)) & 1U) {
-			m |= (1 << i);
-		}
-	}
+	/* 实测：模块 bit0 才是物理最左侧，和例程注释相反 → 直接照抄位序 */
+	m = raw;
+	(void)i;
 
 	return m;
 }
