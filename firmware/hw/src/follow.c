@@ -62,6 +62,8 @@ static struct {
     int left, right;
     unsigned mask;
     int last_dir;
+    int curve_mode;      /* 1 = 弯道模式（多边形/缓弯） */
+    int curve_in_cnt, curve_out_cnt;
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
@@ -282,16 +284,49 @@ void follow_tick(int ms)
     }
 
 
+    /* ---------- 直道 / 弯道模式切换 ----------
+     * 入弯：最外侧 X1 或 X8 亮，连续 2 帧
+     * 出弯：中线 X4 或 X5 亮，连续 5 帧
+     */
+    if ((m & 0x81U) != 0U) {
+        state.curve_out_cnt = 0;
+        if (state.curve_in_cnt < 2) {
+            state.curve_in_cnt++;
+        }
+        if (state.curve_in_cnt >= 2) {
+            state.curve_mode = 1;
+        }
+    }
+    else {
+        state.curve_in_cnt = 0;
+
+        if ((m & 0x18U) != 0U) {
+            if (state.curve_out_cnt < 5) {
+                state.curve_out_cnt++;
+            }
+            if (state.curve_out_cnt >= 5) {
+                state.curve_mode = 0;
+            }
+        }
+        else {
+            state.curve_out_cnt = 0;
+        }
+    }
+
     /* 累加量直接加到轮速上，且左右反置：
      *   左侧传感器（X1~X4）→ 加给右轮
      *   右侧传感器（X5~X8）→ 加给左轮
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 0, 120, 60, 90, 90, 60, 120, 0 };
-        /* 此消彼长：亮起这一路时，从【本侧】轮速里减掉多少（默认 0 = 不启用）
-         * 例：X1 亮 → 右轮 +k_inc[0]，同时左轮 -k_dec[0] */
-        static const int k_dec[8] = { 0, 60, 80, 0, 0, 80, 60, 0 };
+        /* 直道参数 */
+        static const int k_inc[8]     = { 0, 120, 60, 90, 90, 60, 120, 0 };
+        static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
+        /* 弯道参数（多边形）：差速更大、内轮让得更多 */
+        static const int k_inc_curve[8] = { 0, 180, 120, 120, 120, 120, 180, 0 };
+        static const int k_dec_curve[8] = { 0, 80, 100, 40, 40, 100, 80, 0 };
+        const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
+        const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
         int lsum = 90;
         int rsum = 90;
         int ldec = 0;
@@ -300,14 +335,14 @@ void follow_tick(int ms)
 
         for (i2 = 0; i2 < 4; i2++) {
             if (m & (1u << i2)) {
-                lsum += k_inc[i2];
-                ldec += k_dec[i2];
+                lsum += inc_tab[i2];
+                ldec += dec_tab[i2];
             }
         }
         for (i2 = 4; i2 < 8; i2++) {
             if (m & (1u << i2)) {
-                rsum += k_inc[i2];
-                rdec += k_dec[i2];
+                rsum += inc_tab[i2];
+                rdec += dec_tab[i2];
             }
         }
 
@@ -330,8 +365,12 @@ void follow_tick(int ms)
         }
         else {
             /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
-            state.left = STRAIGHT_PWM + rsum - ldec;
-            state.right = STRAIGHT_PWM + lsum - rdec;
+            {
+                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
+
+                state.left = base + rsum - ldec;
+                state.right = base + lsum - rdec;
+            }
 
             if (state.left < 0)  state.left = 0;
             if (state.right < 0) state.right = 0;
