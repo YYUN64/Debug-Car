@@ -240,55 +240,34 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 逐路累加（只做加法，不做左右相减）：
-     *   左侧 X1~X4：X1 +80、X2 +50、X3 +20、X4 +0
-     *   右侧 X5~X8：X8 +80、X7 +50、X6 +20、X5 +0
-     * 规则：
-     *   只有一侧亮 → 转向量 = 110（基准）+ 该侧累加
-     *   两侧都亮（居中，X4X5）→ 差速 0，直行
+    /* 每一路独立加法，互不干扰（基准 110，不为 0 就不清零）：
+     *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
+     *   右侧 X8 +80、X7 +30、X6 +50、X5 +20
+     * 亮哪一路就加哪一路，累加完直接作为转向量；方向由线在左还是在右决定。
      */
     {
-        static const int k_inc[8] = { 80, 50, 20, 0, 0, 20, 50, 80 };
-        int left_sum = 0;
-        int right_sum = 0;
+        static const int k_inc[8] = { 80, 30, 50, 20, 20, 50, 30, 80 };
+        int sum = 0;
         int i2;
 
-        for (i2 = 0; i2 < 4; i2++) {
+        for (i2 = 0; i2 < 8; i2++) {
             if (m & (1u << i2)) {
-                left_sum += k_inc[i2];
-            }
-        }
-        for (i2 = 4; i2 < 8; i2++) {
-            if (m & (1u << i2)) {
-                right_sum += k_inc[i2];
+                sum += k_inc[i2];
             }
         }
 
-        if (left_sum != 0 && right_sum != 0) {
-            steer = 0;                                  /* 居中：直行 */
-        }
-        else if (right_sum != 0) {
-            steer = 110 + right_sum;                    /* 往右 */
-        }
-        else if (left_sum != 0) {
-            steer = -(110 + left_sum);                  /* 往左 */
-        }
-        else if ((m & 0x18U) != 0U) {
-            steer = 0;                                  /* 只有 X4/X5 边缘抖动 */
-        }
-        else {
-            steer = 0;
-        }
+        steer = 110 + sum;              /* 永远在 110 基础上加 */
     }
 
-    if (steer == 0) {
-        state.left = STRAIGHT_PWM;
-        state.right = STRAIGHT_PWM;
-        motor_set(state.left, state.right);
-        return;
+    if (pos < 0) {
+        state.last_dir = -1;
     }
+    else if (pos > 0) {
+        state.last_dir = 1;
+    }
+    /* pos == 0（正对中线）时沿用上一次的方向 */
 
-    state.last_dir = (steer > 0) ? 1 : -1;
+    steer *= state.last_dir;
     state.left = STRAIGHT_PWM + steer;
     state.right = STRAIGHT_PWM - steer;
     drive(state.left, state.right, SLEW_NORMAL);
