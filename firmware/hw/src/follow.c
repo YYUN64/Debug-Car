@@ -49,6 +49,7 @@ enum {
     REACQUIRE_FRAMES = 2,
     I2C_FAIL_MS = 100,
 
+    TURN_MIN_MS = 150,         /* 至少转这么久，避免刚触发就被中线打断 */
     TURN_HOLD_MS = 1000,       /* X1/X8 单独：原地急转保持多久 */
     TURN_PAIR_HOLD_MS = 1200,  /* X1X2 / X7X8：保持多久（可单独设） */
     TURN_PAIR_PWM = 180,       /* X1X2/X7X8 稳态反向 PWM（90 太小，转不动） */
@@ -248,13 +249,27 @@ void follow_tick(int ms)
     }
     state.i2c_failed = 0;
 
+    /* 动态转弯：保持期间一直看灰度，中线回来了就立刻结束，不等固定时间 */
     if (state.turn_hold_ms != 0U) {
-        if (now - state.turn_started_at < state.turn_hold_ms) {
+        unsigned hm = (unsigned)track_mask() & 0xFFU;
+        uint32_t held = now - state.turn_started_at;
+
+        if (hm != 0U && (hm & 0x18U) != 0U && held >= TURN_MIN_MS) {
+            state.turn_hold_ms = 0;          /* X4/X5 看到线 → 转够了 */
+            state.turn_kick_pending = 0;
+            state.pd_valid = 0;
+            state.turn_mask = 0;
+        }
+        else if (held < state.turn_hold_ms) {
             drive_held_turn(now);
             return;
         }
-        state.turn_hold_ms = 0;
-        state.turn_kick_pending = 0;
+        else {
+            state.turn_hold_ms = 0;          /* 超时兜底：一直没看到线 */
+            state.turn_kick_pending = 0;
+            state.pd_valid = 0;
+            state.turn_mask = 0;
+        }
     }
     if (m != state.turn_mask) {
         state.turn_mask = 0;
