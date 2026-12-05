@@ -24,12 +24,11 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 100,      /* 最外侧亮起后延迟多久才反转 */
+    REV_DELAY_MS = 70,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
-    LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
     FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
@@ -208,7 +207,7 @@ void follow_tick(int ms)
             }
         }
         else {
-            drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
+            drive(290, 290, SLEW_NORMAL);   /* 等待中：锁 220/220 */
             return;
         }
     }
@@ -289,10 +288,10 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 0, 300, 120, 90, 90, 120, 300, 0 };
+        static const int k_inc[8] = { 0, 120, 60, 90, 90, 60, 120, 0 };
         /* 此消彼长：亮起这一路时，从【本侧】轮速里减掉多少（默认 0 = 不启用）
          * 例：X1 亮 → 右轮 +k_inc[0]，同时左轮 -k_dec[0] */
-        static const int k_dec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        static const int k_dec[8] = { 0, 60, 80, 0, 0, 80, 60, 0 };
         int lsum = 90;
         int rsum = 90;
         int ldec = 0;
