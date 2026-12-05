@@ -36,7 +36,8 @@ enum {
 
     ARC_BEGIN = 30,
     ARC_FULL = 60,
-    ARC_OUTER_PWM = 540,     /* 直角别再猛：轮差从 480 收到 380 */
+    ARC_SLOW_PCT = 85,       /* 强弧时整体降速到基速的 85%，外轮不再加速 */
+    ARC_INNER_PWM = 110,     /* 强弧内轮（比 FORWARD_MIN_PWM 更低，转弯靠它） */
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
 
@@ -139,8 +140,12 @@ static void search_line(uint32_t now)
     int dir = state.search_dir;
 
     if (state.last_dir != 0 && age < LOST_ARC_MS) {
-        if (dir > 0) drive(ARC_OUTER_PWM, FORWARD_MIN_PWM, SLEW_TURN);
-        else         drive(FORWARD_MIN_PWM, ARC_OUTER_PWM, SLEW_TURN);
+        {
+            int outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;
+
+            if (dir > 0) drive(outer, ARC_INNER_PWM, SLEW_TURN);
+            else         drive(ARC_INNER_PWM, outer, SLEW_TURN);
+        }
         return;
     }
 
@@ -297,8 +302,12 @@ void follow_tick(int ms)
     }
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
-    arc_left = dir > 0 ? ARC_OUTER_PWM : FORWARD_MIN_PWM;
-    arc_right = dir > 0 ? FORWARD_MIN_PWM : ARC_OUTER_PWM;
+    {
+        int outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 只降速，不加速 */
+
+        arc_left  = (dir > 0) ? outer : ARC_INNER_PWM;
+        arc_right = (dir > 0) ? ARC_INNER_PWM : outer;
+    }
     left += (arc_left - left) * blend / 100;
     right += (arc_right - right) * blend / 100;
     drive(left, right, blend > 0 ? SLEW_TURN : SLEW_NORMAL);
