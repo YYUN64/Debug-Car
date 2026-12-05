@@ -179,8 +179,8 @@ void follow_tick(int ms)
         switch (state.rev_side) {
         case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
         case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
-        case  2: watch = (rm & 0x04U); break;   /* X2 触发 → X3 亮退出 */
-        default: watch = (rm & 0x20U); break;   /* X7 触发 → X6 亮退出 */
+        case  2: watch = (rm & 0x08U); break;   /* X2 触发 → X4 亮退出 */
+        default: watch = (rm & 0x10U); break;   /* X7 触发 → X5 亮退出 */
         }
 
         int done = (int)watch;
@@ -385,14 +385,14 @@ void follow_tick(int ms)
                 state.rev_right = -300;
                 state.rev_side = -1;
             }
-            else if (state.ext_side == -2) {     /* X2 → 左轮 0 / 右轮 220 */
-                state.rev_left = 0;
-                state.rev_right = 220;
-                state.rev_side = 2;
-            }
-            else {                               /* X7 → 左轮 220 / 右轮 0 */
+            else if (state.ext_side == -2) {     /* X2 → 左轮 220 / 右轮 0 */
                 state.rev_left = 220;
                 state.rev_right = 0;
+                state.rev_side = 2;
+            }
+            else {                               /* X7 → 左轮 0 / 右轮 220 */
+                state.rev_left = 0;
+                state.rev_right = 220;
                 state.rev_side = -2;
             }
         }
