@@ -49,12 +49,6 @@ enum {
     REACQUIRE_FRAMES = 2,
     I2C_FAIL_MS = 100,
 
-    TURN_MIN_MS = 150,         /* 至少转这么久，避免刚触发就被中线打断 */
-    TURN_HOLD_MS = 600,       /* X1/X8 单独：原地急转保持多久 */
-    TURN_PAIR_HOLD_MS = 700,  /* X1X2 / X7X8：保持多久（可单独设） */
-    TURN_PAIR_PWM = 180,       /* X1X2/X7X8 稳态反向 PWM（90 太小，转不动） */
-    TURN_KICK_PWM = 500,       /* 起转脉冲：先给大占空比把轮子带动起来 */
-    TURN_KICK_MS = 50,
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -75,12 +69,7 @@ static struct {
 
     int cross_run, cross_latched, cross_clear, crosses;
 
-    /* 特殊转弯保持 */
-    uint32_t turn_started_at, turn_hold_ms, turn_kick_at;
-    unsigned turn_mask;
-    int turn_outer, turn_inner, turn_dir, turn_kick_pending;
-    int latch_active;
-    uint32_t turn_cool;      /* 转弯结束后冷却，期间不再触发特殊转弯 */
+
     uint32_t started_at, last_tick, lap_ms;
 } state;
 
@@ -117,33 +106,6 @@ static void drive(int left, int right, int step)
     motor_set(state.left, state.right);
 }
 
-/* 保持期间按锁存动作输出；低占空比反转前先给一个起转脉冲 */
-static void drive_held_turn(uint32_t now)
-{
-    int inner = state.turn_inner;
-
-    if (state.turn_kick_pending) {
-        inner = -TURN_KICK_PWM;
-    }
-    else if ((state.turn_mask == 0x03U || state.turn_mask == 0xC0U) &&
-             now - state.turn_kick_at < TURN_KICK_MS) {
-        inner = -TURN_KICK_PWM;
-    }
-
-    if (state.turn_dir > 0) {
-        drive(state.turn_outer, inner, SLEW_TURN);
-    }
-    else {
-        drive(inner, state.turn_outer, SLEW_TURN);
-    }
-
-    if (state.turn_kick_pending &&
-        (state.turn_dir > 0 ? state.right : state.left) == -TURN_KICK_PWM) {
-        state.turn_kick_pending = 0;
-        state.turn_kick_at = now;
-    }
-}
-
 void follow_start(void)
 {
     follow_stop();
@@ -166,9 +128,6 @@ void follow_start(void)
 void follow_stop(void)
 {
     state.running = 0;
-    state.turn_hold_ms = 0;
-    state.turn_mask = 0;
-    state.turn_kick_pending = 0;
     state.pd_valid = 0;
     state.left = 0;
     state.right = 0;
@@ -233,11 +192,6 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
     if (!track_ok()) {
-        if (state.turn_hold_ms != 0U) {
-            state.turn_hold_ms = 0;
-            state.turn_kick_pending = 0;
-            drive(0, 0, PWM_MAX);
-        }
         state.pd_valid = 0;
         state.reacquire = 0;
         state.cross_run = 0;
@@ -251,36 +205,6 @@ void follow_tick(int ms)
     }
     state.i2c_failed = 0;
 
-    /* 动态转弯：保持期间一直看灰度，中线回来了就立刻结束，不等固定时间 */
-    if (state.turn_hold_ms != 0U) {
-        (void)track_mask();          /* 本拍读一次，锁存由 track.c 负责 */
-        uint32_t held = now - state.turn_started_at;
-
-        /* 任何一路非最外侧的探头看到线 → 已经转出来了 */
-        if (held >= TURN_MIN_MS &&
-            ((track_latch() & 0x18U) != 0U ||
-             (track_latch() & 0x7EU) != 0U)) {
-            state.turn_hold_ms = 0;          /* 转出来了 */
-            state.turn_cool = now + 250U;
-            track_latch_clear();
-            state.turn_kick_pending = 0;
-            state.pd_valid = 0;
-            state.turn_mask = 0;
-        }
-        else if (held < state.turn_hold_ms) {
-            drive_held_turn(now);
-            return;
-        }
-        else {
-            state.turn_hold_ms = 0;          /* 超时兜底：一直没看到线 */
-            state.turn_kick_pending = 0;
-            state.pd_valid = 0;
-            state.turn_mask = 0;
-        }
-    }
-    if (m != state.turn_mask) {
-        state.turn_mask = 0;
-    }
 
     for (i = 0; i < 8; ++i) {
         if (m & (1U << i)) {
@@ -360,35 +284,6 @@ void follow_tick(int ms)
         extreme = ((m & 0xFEU) == 0U);      /* 只有 X1 单独亮 */
     }
 
-    /* --- 特殊转弯（精确图案，触发后保持一段时间） ---
-     * X1/X8 单独：外 220 / 内 -220 原地急转
-     * X1X2/X7X8 ：外 220 / 内 -180（先 -500 起转 50ms）
-     * X2X3/X6X7 ：外 260 / 内 110 边走边拐
-     */
-    if ((int32_t)(now - state.turn_cool) >= 0 && m != state.turn_mask &&
-        (m == 0x01U || m == 0x80U || m == 0x03U || m == 0xC0U ||
-         m == 0x06U || m == 0x60U)) {
-        int pair = (m == 0x03U || m == 0xC0U);
-        int forward_arc = (m == 0x06U || m == 0x60U);
-
-        state.turn_mask = m;
-        state.turn_dir = (m & 0x0FU) ? -1 : 1;
-        state.turn_outer = forward_arc ? STRAIGHT_PWM : 360;   /* 外轮 360：加速 */
-        state.turn_inner = forward_arc ? 110 : 0;              /* 内轮 0：停住 */
-        state.turn_started_at = now;
-        state.latch_active = 1;
-        track_latch_clear();
-        state.turn_hold_ms = pair ? TURN_PAIR_HOLD_MS : TURN_HOLD_MS;
-        state.turn_kick_pending = 0;                           /* 不再反转，无需起转 */
-        (void)pair;
-        state.last_dir = state.turn_dir;
-        state.pd_valid = 0;
-        state.cross_run = 0;
-        state.cross_clear = 0;
-        drive_held_turn(now);
-        return;
-    }
-
     if (magnitude(pos) > CENTER_DEADBAND || blend > 0)
         state.last_dir = dir;
 
@@ -406,28 +301,29 @@ void follow_tick(int ms)
     state.previous_error = error;
     state.pd_valid = 1;
 
-    /* 分段 P：中间更灵（斜率 4），过渡区 1，外半段 0.5（两侧不再过猛）
-     * 分界点 |error| = 10、25（死区 5 时对应 |pos| = 15、30），切段连续 */
+    /* 分层转向量（车主方案）：越靠外，转向量越大
+     *   X4/X5 → 110，X3/X6 → 130（+20），X2/X7 → 160（+50），X1/X8 → 190（+80）
+     */
     {
-        int abs_error = magnitude(error);
-        /* 斜率 5 / 1.5 / 0.5（×2 后用整数算，保留 0.5 精度）：
-         * 小偏差更灵（X4/X5：20 → 25），大偏差不加，靠强弧兜底 */
-        int p = (10 * clamp(abs_error, 0, 10)
-              +  3 * clamp(abs_error - 10, 0, 15)
-              +      clamp(abs_error - 25, 0, 70)) / 2;
+        int mag;
 
-        if (error < 0) {
-            p = -p;
+        if (m & 0x81U) {
+            mag = 190;                 /* X1 或 X8 */
+        }
+        else if (m & 0x42U) {
+            mag = 160;                 /* X2 或 X7 */
+        }
+        else if (m & 0x24U) {
+            mag = 130;                 /* X3 或 X6 */
+        }
+        else if (m & 0x18U) {
+            mag = 110;                 /* X4 或 X5 */
+        }
+        else {
+            mag = 0;
         }
 
-        steer = clamp(p + clamp(KD * state.derivative, -D_LIMIT, D_LIMIT),
-                      -PD_LIMIT, PD_LIMIT);
-
-        /* 只有 X2 或 X7 单独亮：转向力度加强 50% */
-        if (m == 0x02U || m == 0x40U) {
-            steer = steer * 15 / 10;
-            steer = clamp(steer, -PD_LIMIT, PD_LIMIT);
-        }
+        steer = dir * mag;
     }
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
