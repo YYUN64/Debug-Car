@@ -171,11 +171,11 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：X1 触发的转到 X6 亮为止；X8 触发的转到 X3 亮为止 */
+    /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int done = (state.rev_side > 0) ? (rm & 0x20U)   /* X6 */
-                                        : (rm & 0x04U);  /* X3 */
+        int done = (state.rev_side > 0) ? (rm & 0x10U)   /* X5 */
+                                        : (rm & 0x08U);  /* X4 */
 
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
