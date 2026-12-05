@@ -484,10 +484,6 @@ void follow_tick(int ms) {
 	left  = base + steer;
 	right = base - steer;
 
-	/* 明显偏向一侧时收住内轮，降低进弯速度并缩小转弯半径 */
-	if (pos <= -TRACK_CURVE_POS) left = 0;
-	if (pos >= TRACK_CURVE_POS)  right = 0;
-
 	if (left > TRACK_SPEED_MAX)  left = TRACK_SPEED_MAX;
 	if (left < 0)                left = 0;
 	if (right > TRACK_SPEED_MAX) right = TRACK_SPEED_MAX;
@@ -499,8 +495,8 @@ void follow_tick(int ms) {
 		if (left > TRACK_SPEED_MAX) left = TRACK_SPEED_MAX;
 	}
 
-	left  = slew(last_left, left, pos <= -TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
-	right = slew(last_right, right, pos >= TRACK_CURVE_POS ? TRACK_CURVE_BRAKE_STEP : TRACK_SLEW_STEP);
+	left  = slew(last_left, left, TRACK_SLEW_STEP);
+	right = slew(last_right, right, TRACK_SLEW_STEP);
 	last_left = left;
 	last_right = right;
 
