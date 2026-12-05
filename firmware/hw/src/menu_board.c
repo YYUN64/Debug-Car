@@ -39,8 +39,24 @@ static void draw_track_bar(void)
 		}
 	}
 
-	if (track_ok() == 0) {
-		gfx_text(0, 40, "NO SENSOR");      /* I2C 读不到时提示 */
+	/* 调试：显示当前左右 PWM，判断转弯时到底谁快谁慢 */
+	{
+		char buf[16];
+		int n = 0;
+		int v = follow_left_pwm();
+		int w = follow_right_pwm();
+
+		buf[n++] = 'L';
+		if (v >= 100) buf[n++] = (char)('0' + (v / 100) % 10);
+		if (v >= 10)  buf[n++] = (char)('0' + (v / 10) % 10);
+		buf[n++] = (char)('0' + v % 10);
+		buf[n++] = ' ';
+		buf[n++] = 'R';
+		if (w >= 100) buf[n++] = (char)('0' + (w / 100) % 10);
+		if (w >= 10)  buf[n++] = (char)('0' + (w / 10) % 10);
+		buf[n++] = (char)('0' + w % 10);
+		buf[n] = '\0';
+		gfx_text(0, 40, buf);
 	}
 }
 

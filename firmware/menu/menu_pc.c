@@ -32,3 +32,5 @@ int  follow_running(void) { return 0; }
 void follow_tick(int ms) { (void)ms; }
 int  follow_finished(void) { return 0; }
 int  follow_lap_ms(void) { return 0; }
+int  follow_left_pwm(void) { return 0; }
+int  follow_right_pwm(void) { return 0; }

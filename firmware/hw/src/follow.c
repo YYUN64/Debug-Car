@@ -132,6 +132,8 @@ void follow_stop(void)
 int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
+int follow_left_pwm(void)  { return state.left; }
+int follow_right_pwm(void) { return state.right; }
 
 static void search_line(uint32_t now)
 {
@@ -170,6 +172,7 @@ void follow_tick(int ms)
     int count = 0, sum = 0;
     int cross, pos, error, delta = 0, steer, blend, dir;
     int left, right, arc_left, arc_right;
+    int extreme = 0;         /* 只有 X1 或只有 X8：外轮给 2 倍基速 */
     int i;
 
     (void)ms;  /* OLED 回调传 0，统一用实际时间调度。 */
@@ -266,9 +269,11 @@ void follow_tick(int ms)
     if ((m & 0x80U) && !(m & 0x07U)) {
         dir = 1;
         blend = 100;
+        extreme = ((m & 0x7FU) == 0U);      /* 只有 X8 单独亮 */
     } else if ((m & 0x01U) && !(m & 0xE0U)) {
         dir = -1;
         blend = 100;
+        extreme = ((m & 0xFEU) == 0U);      /* 只有 X1 单独亮 */
     }
 
     if (magnitude(pos) > CENTER_DEADBAND || blend > 0)
@@ -308,10 +313,20 @@ void follow_tick(int ms)
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
     {
-        int outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 只降速，不加速 */
+        int outer;
+        int inner;
 
-        arc_left  = (dir > 0) ? outer : ARC_INNER_PWM;
-        arc_right = (dir > 0) ? ARC_INNER_PWM : outer;
+        if (extreme) {
+            outer = STRAIGHT_PWM * 2;      /* X1/X8 单独亮：外轮 2 倍基速，急转 */
+            inner = ARC_INNER_PWM;
+        }
+        else {
+            outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 普通弯：只降速 */
+            inner = ARC_INNER_PWM;
+        }
+
+        arc_left  = (dir > 0) ? outer : inner;
+        arc_right = (dir > 0) ? inner : outer;
     }
     left += (arc_left - left) * blend / 100;
     right += (arc_right - right) * blend / 100;
