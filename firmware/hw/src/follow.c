@@ -240,14 +240,15 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 逐路累加（只做加法）：
-     *   X1 +80、X2 +50、X3 +20、X4 +110
-     *   X8 +80、X7 +50、X6 +20、X5 +110
-     * 左侧（X1~X4）累加成 left_sum，右侧（X5~X8）累加成 right_sum，
-     * steer = right_sum - left_sum（正 = 往右）。
-     * 居中时 X4 与 X5 各 +110 正好抵消 → 差速 0。 */
+    /* 逐路累加（只做加法，不做左右相减）：
+     *   左侧 X1~X4：X1 +80、X2 +50、X3 +20、X4 +0
+     *   右侧 X5~X8：X8 +80、X7 +50、X6 +20、X5 +0
+     * 规则：
+     *   只有一侧亮 → 转向量 = 110（基准）+ 该侧累加
+     *   两侧都亮（居中，X4X5）→ 差速 0，直行
+     */
     {
-        static const int k_inc[8] = { 80, 50, 20, 110, 110, 20, 50, 80 };
+        static const int k_inc[8] = { 80, 50, 20, 0, 0, 20, 50, 80 };
         int left_sum = 0;
         int right_sum = 0;
         int i2;
@@ -263,7 +264,21 @@ void follow_tick(int ms)
             }
         }
 
-        steer = right_sum - left_sum;   /* 纯加法：右侧多就往右，左侧多就往左 */
+        if (left_sum != 0 && right_sum != 0) {
+            steer = 0;                                  /* 居中：直行 */
+        }
+        else if (right_sum != 0) {
+            steer = 110 + right_sum;                    /* 往右 */
+        }
+        else if (left_sum != 0) {
+            steer = -(110 + left_sum);                  /* 往左 */
+        }
+        else if ((m & 0x18U) != 0U) {
+            steer = 0;                                  /* 只有 X4/X5 边缘抖动 */
+        }
+        else {
+            steer = 0;
+        }
     }
 
     if (steer == 0) {
