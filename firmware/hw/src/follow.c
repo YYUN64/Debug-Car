@@ -23,7 +23,7 @@
 
 enum {
     PERIOD_MS = 5,
-    REV_HOLD_MS = 200,       /* 反转补丁保持时间 */
+    REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
     REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
@@ -171,10 +171,17 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：直接按锁存的反转输出 */
+    /* 反转保持中：一直反转，直到触发它的那一路不再亮（或到安全上限） */
     if ((int32_t)(state.rev_until - now) > 0) {
-        drive(state.rev_left, state.rev_right, SLEW_NORMAL);
-        return;
+        unsigned rm = (unsigned)track_mask() & 0xFFU;
+        int still = (state.rev_side > 0) ? (rm & 0x01U) : (rm & 0x80U);
+
+        if (still != 0U) {
+            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
+            return;
+        }
+
+        state.rev_until = 0;      /* 图案变了 → 退出反转 */
     }
 
     m = (unsigned)track_mask() & 0xFFU;
