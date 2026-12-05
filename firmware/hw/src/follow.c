@@ -60,6 +60,7 @@ static struct {
     int left, right;
     unsigned mask;
     int last_dir;
+    int steer_mag;      /* 转向量：只增不减（除非完全丢线才回落） */
     int previous_error, derivative, pd_valid;
 
     int searching, search_dir, reacquire;
@@ -123,6 +124,7 @@ void follow_start(void)
     state.started_at = millis();
     state.last_tick = state.started_at - PERIOD_MS;
     state.running = 1;
+    state.steer_mag = 0;
 }
 
 void follow_stop(void)
@@ -305,25 +307,33 @@ void follow_tick(int ms)
      *   X4/X5 → 110，X3/X6 → 130（+20），X2/X7 → 160（+50），X1/X8 → 190（+80）
      */
     {
-        int mag;
+        int need = 0;
 
         if (m & 0x81U) {
-            mag = 190;                 /* X1 或 X8 */
+            need = 190;                /* X1 或 X8 */
         }
         else if (m & 0x42U) {
-            mag = 160;                 /* X2 或 X7 */
+            need = 160;                /* X2 或 X7 */
         }
         else if (m & 0x24U) {
-            mag = 130;                 /* X3 或 X6 */
+            need = 130;                /* X3 或 X6 */
         }
         else if (m & 0x18U) {
-            mag = 110;                 /* X4 或 X5 */
-        }
-        else {
-            mag = 0;
+            need = 110;                /* X4 或 X5 */
         }
 
-        steer = dir * mag;
+        /* 只增不减：看到更靠外就抬上去，保持住，不会因为线回到中间就掉下来 */
+        if (need > state.steer_mag) {
+            state.steer_mag = need;
+        }
+        else if (m == 0U) {
+            state.steer_mag -= 20;     /* 完全看不到了才回落 */
+            if (state.steer_mag < 0) {
+                state.steer_mag = 0;
+            }
+        }
+
+        steer = dir * state.steer_mag;
     }
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
