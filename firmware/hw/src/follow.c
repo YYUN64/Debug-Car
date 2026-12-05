@@ -170,15 +170,6 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转草稿等待期：速度锁死在 220/220 */
-    if (state.rev_pending) {
-        if ((now - state.rev_at) < REV_DELAY_MS) {
-            drive(220, 220, SLEW_NORMAL);
-            return;
-        }
-        /* 满 200ms：继续往下读灰度，决定执行还是丢弃 */
-    }
-
     /* 反转保持中：直接按锁存的反转输出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         drive(state.rev_left, state.rev_right, SLEW_NORMAL);
@@ -187,6 +178,24 @@ void follow_tick(int ms)
 
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
+
+    /* 草稿等待期：每拍都看灰度
+     *   · 期间读到 X3==X6  → 舍去草稿
+     *   · 满 200ms        → 执行草稿
+     *   · 其它             → 速度锁 220/220 等 */
+    if (state.rev_pending) {
+        if ((m & 0x24U) == 0x24U) {
+            state.rev_pending = 0;          /* 舍去 */
+        }
+        else if ((now - state.rev_at) >= REV_DELAY_MS) {
+            state.rev_pending = 0;
+            state.rev_until = now + REV_HOLD_MS;   /* 执行 */
+        }
+        else {
+            drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
+            return;
+        }
+    }
     if (!track_ok()) {
         state.pd_valid = 0;
         state.reacquire = 0;
