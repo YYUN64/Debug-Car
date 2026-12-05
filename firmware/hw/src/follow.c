@@ -95,11 +95,6 @@ static void beep(uint32_t duration)
 
 static void drive(int left, int right, int step)
 {
-    /* 左轮慢 4%：两轮都正转时才补，并且只补不改下限（原来只把左轮抬到 170，
-     * 造成左右不对称：往右拐时左轮被强行加速，出弯也走不直） */
-    if (left > 0 && right > 0) {
-        left += left * LEFT_TRIM_PCT / 100;
-    }
     left = clamp(left, -PWM_MAX, PWM_MAX);
     right = clamp(right, -PWM_MAX, PWM_MAX);
     state.left += clamp(left - state.left, -step, step);
@@ -178,9 +173,8 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross, pos, error, delta = 0, steer, blend, dir;
-    int left, right, arc_left, arc_right;
-    int extreme = 0;         /* 只有 X1 或只有 X8：外轮给 2 倍基速 */
+    int cross, pos, offset, segment, steer;
+
     int i;
 
     (void)ms;  /* OLED 回调传 0，统一用实际时间调度。 */
@@ -271,86 +265,30 @@ void follow_tick(int ms)
     }
 
     pos = sum / count;
-    dir = pos < 0 ? -1 : 1;
-    blend = clamp((magnitude(pos) - ARC_BEGIN) * 100 /
-                  (ARC_FULL - ARC_BEGIN), 0, 100);
+    offset = magnitude(pos);
 
-    /* 单侧宽图案的质心可能靠内，外沿提供急弯前馈。 */
-    if ((m & 0x80U) && !(m & 0x07U)) {
-        dir = 1;
-        blend = 100;
-        extreme = ((m & 0x7FU) == 0U);      /* 只有 X8 单独亮 */
-    } else if ((m & 0x01U) && !(m & 0xE0U)) {
-        dir = -1;
-        blend = 100;
-        extreme = ((m & 0xFEU) == 0U);      /* 只有 X1 单独亮 */
+    /* 居中（|pos|<=10 覆盖 X4、X5 单独或同时亮）：两轮严格同速，差速为 0 */
+    if (offset <= 10) {
+        state.last_dir = pos < 0 ? -1 : 1;
+        state.left = STRAIGHT_PWM;
+        state.right = STRAIGHT_PWM;
+        motor_set(state.left, state.right);
+        return;
     }
 
-    if (magnitude(pos) > CENTER_DEADBAND || blend > 0)
-        state.last_dir = dir;
-
-    error = dir * clamp(magnitude(pos) - CENTER_DEADBAND, 0, 70);
-    if (state.pd_valid && elapsed <= 20U) {
-        delta = (error - state.previous_error) * PERIOD_MS / (int)elapsed;
-        state.derivative = (3 * state.derivative + delta) / 4;
-    } else {
-        state.derivative = 0;
-    }
-    if (blend > 0) {
-        state.derivative = 0;      /* 强弧阶段不用 D，出弯不残留过冲 */
-    }
-
-    state.previous_error = error;
-    state.pd_valid = 1;
-
-    /* 分层转向量（车主方案）：越靠外，转向量越大
-     *   X4/X5 → 110，X3/X6 → 130（+20），X2/X7 → 160（+50），X1/X8 → 190（+80）
-     */
+    /* 偏离后按位置插值出转向量：半轮差 0 → 20 → 50 → 80 */
     {
-        /* 每路独立增量（从左到右）：X1 +80、X2 +50、X3 +20、X4/X5 不变、
-         * X6 +20、X7 +50、X8 +80；基准 110。多路一起亮就累加，不做图案匹配。 */
-        static const int k_inc[8] = { 80, 50, 20, 110, 110, 20, 50, 80 };
-        int need = 110;
-        int i2;
+        static const int levels[] = { 0, 20, 50, 80 };
 
-        for (i2 = 0; i2 < 8; i2++) {
-            if (m & (1u << i2)) {
-                need += k_inc[i2];
-            }
-        }
-
-        /* 快速上升、缓慢回落：抬档立刻生效，回落每 5ms 最多 20
-         * （之前“只在丢线时回落”会卡在高位：居中时也一直给 240，右轮直接被压停） */
-        if (need > state.steer_mag) {
-            state.steer_mag = need;
-        }
-        else if (need < state.steer_mag) {
-            state.steer_mag -= 20;
-            if (state.steer_mag < need) {
-                state.steer_mag = need;
-            }
-        }
-
-        if (state.steer_mag < 110) {
-            state.steer_mag = 110;
-        }
-
-        steer = dir * state.steer_mag;
+        segment = clamp((offset - 10) / 20, 0, 2);
+        steer = levels[segment] +
+                (levels[segment + 1] - levels[segment]) *
+                (offset - (10 + 20 * segment)) / 20;
     }
-    left = STRAIGHT_PWM + steer;
-    right = STRAIGHT_PWM - steer;
-    {
-        int outer;
-        int inner;
 
-        (void)extreme;
-        outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 普通弯：只降速 */
-        inner = ARC_INNER_PWM;
-
-        arc_left  = (dir > 0) ? outer : inner;
-        arc_right = (dir > 0) ? inner : outer;
-    }
-    left += (arc_left - left) * blend / 100;
-    right += (arc_right - right) * blend / 100;
-    drive(left, right, blend > 0 ? SLEW_TURN : SLEW_NORMAL);
+    state.last_dir = pos < 0 ? -1 : 1;
+    steer *= state.last_dir;
+    state.left = STRAIGHT_PWM + steer;
+    state.right = STRAIGHT_PWM - steer;
+    drive(state.left, state.right, SLEW_NORMAL);
 }
