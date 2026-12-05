@@ -349,22 +349,16 @@ void follow_tick(int ms) {
 	lost_ms = 0;
 
 	/* ---------- 按【图案】判定（车主给的规则 + Codex 建议的去抖） ----------
-	 *   12345 = 最左…最右，压黑线为 1
-	 *   5 路全黑（连续 3 帧） → 十字：直行计数，第 CROSS_STOP_COUNT 次停车
-	 *   123 / 345 连续 3 帧    → 直角：定时自转 450ms
-	 *   1、5 黑                → 大拐弯：定时自转，方向看 2/4，没有就沿用上次偏向
-	 *   234 黑                 → 小拐弯：方向沿用上次偏向
-	 *   其它                   → PD 循迹
+	 *   bit0 = X1 最左 … bit7 = X8 最右，压黑线为 1
+	 *   八路全黑      → 直行（不计十字）
+	 *   两端同黑      → 十字：直行计数，第 CROSS_STOP_COUNT 次停车
+	 *   其它          → 厂家查表控制（table_err）
 	 */
 	{
 		int m = track_mask();
 		/* 八路：bit0 = X1 最左 … bit7 = X8 最右 */
-		int s1 = m & 1;      /* 最左 */
-		int s2 = m & 2;
-		int s3 = m & 4;
-		int s6 = m & 32;
-		int s7 = m & 64;
-		int s5 = m & 128;    /* 最右（沿用旧名 s5，减少改动） */
+		int s1 = m & 1;      /* 最左 X1 */
+		int s5 = m & 128;    /* 最右 X8 */
 
 		/* --- 八路全黑：模块的“默认/无目标”状态，直行通过，不计十字 --- */
 		if (cnt >= 8) {
@@ -419,71 +413,11 @@ void follow_tick(int ms) {
 			return;
 		}
 
-		/* --- 123 / 345：强弧线过弯（内轮仍向前，所以不会原地转圈） --- */
-		if (s1 && s2 && s3 && !s5 && millis() >= arc_cool) {   /* X1~X3 黑 → 左 */
-			arc_dir = -1;
-			arc_ms = TRACK_ARC_MS;
-			motor_set(TRACK_ARC_INNER, TRACK_ARC_OUTER);
-			dbg_line(1, pos, TRACK_ARC_INNER, TRACK_ARC_OUTER);
-			return;
-		}
-		if (s5 && s7 && s6 && !s1 && millis() >= arc_cool) {   /* X6~X8 黑 → 右 */
-			arc_dir = 1;
-			arc_ms = TRACK_ARC_MS;
-			motor_set(TRACK_ARC_OUTER, TRACK_ARC_INNER);
-			dbg_line(1, pos, TRACK_ARC_OUTER, TRACK_ARC_INNER);
-			return;
-		}
-
-		/* --- 1、5 同时黑（但不是十字）：给一次强差速，不自转 --- */
-		if (s1 && s5) {
-			if (s2 && !s7) {
-				motor_set(60, 300);
-			}
-			else if (s7 && !s2) {
-				motor_set(300, 60);
-			}
-			else {
-				motor_set(200, 200);
-			}
-			dbg_line(4, pos, 200, 200);
-			return;
-		}
-
-		/* --- 234 暗：小拐弯，方向沿用上次偏向 --- */
-		if ((m & 0x3C) != 0) {   /* 中间四路（X3~X6）有黑 */
-			if (turn_dir < 0)      motor_set(120, 260);
-			else if (turn_dir > 0) motor_set(260, 120);
-			else                   motor_set(200, 200);
-			dbg_line(4, pos, 200, 200);
-			return;
-		}
 	}
 
 	/* 记住最后一次明确偏转的方向（|pos| >= 15 才记） */
 	if (pos >= 15)  turn_dir = 1;
 	if (pos <= -15) turn_dir = -1;
-
-	/* ---------- 直角：只剩最外侧压线 → 原地转 ---------- */
-	if (pos >= TRACK_PIVOT_ENTER)  pivoting = 1;
-	if (pos <= -TRACK_PIVOT_ENTER) pivoting = 1;
-	if (pos > -TRACK_PIVOT_EXIT && pos < TRACK_PIVOT_EXIT) pivoting = 0;
-
-	if (!pivoting && cnt <= 2 && pos > -TRACK_DEADBAND && pos < TRACK_DEADBAND) {
-		if (centered_ms < TRACK_GAP_CENTER_MS) centered_ms += ms;
-		if (centered_ms >= TRACK_GAP_CENTER_MS) turn_dir = 0;
-	}
-	else {
-		centered_ms = 0;
-	}
-
-	if (pivoting) {
-		if (pos >= 0) pivot(1);
-		else          pivot(-1);
-		last_pos = pos;
-		dbg_line(1, pos, 0, 0);
-		return;
-	}
 
 	/* ---------- 正常循迹 ---------- */
 	{
