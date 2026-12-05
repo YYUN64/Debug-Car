@@ -26,7 +26,7 @@ enum {
     PWM_MAX = 860,
     STRAIGHT_PWM = 260,      /* 350 → 260：直角识别不过来，先降速换时间 */
     CROSS_PWM = 260,
-    LEFT_TRIM_PCT = 0,
+    LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
     FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
