@@ -225,16 +225,15 @@ void follow_tick(int ms)
     }
 
 
-    /* 只做加法：基准 110 + 每一路增量，谁的增量大就给谁那一侧加速
-     *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
-     *   右侧 X8 +80、X7 +30、X6 +50、X5 +20
-     * 另一侧保持基速不变（不做任何减法）。
+    /* 每一侧的累加量直接加到该侧轮速上（不做两侧比较、不做减法）：
+     *   左侧：lsum 初值 + X1~X4 的增量
+     *   右侧：rsum 初值 + X5~X8 的增量
+     *   left = 110 + lsum，right = 110 + rsum
      */
     {
         static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
         int lsum = 70;
-        int rsum = 0;
-        int amount;
+        int rsum = 70;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -248,20 +247,9 @@ void follow_tick(int ms)
             }
         }
 
-        amount = lsum + rsum;                /* 纯加法：基速已经是 110 */
-
-        if (rsum > lsum) {
-            state.left = STRAIGHT_PWM + amount;    /* 往右：左轮加速 */
-            state.right = STRAIGHT_PWM;            /* 右轮保持 */
-        }
-        else if (lsum > rsum) {
-            state.left = STRAIGHT_PWM;             /* 左轮保持 */
-            state.right = STRAIGHT_PWM + amount;   /* 往左：右轮加速 */
-        }
-        else {
-            state.left = STRAIGHT_PWM;             /* 两侧相等：直行 */
-            state.right = STRAIGHT_PWM;
-        }
+        /* 每一侧的累加量直接加到该侧轮速上：加 70 就是速度 +70 */
+        state.left = STRAIGHT_PWM + lsum;
+        state.right = STRAIGHT_PWM + rsum;
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
