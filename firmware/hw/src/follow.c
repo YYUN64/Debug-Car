@@ -190,15 +190,16 @@ static int table_err(int m)
 	if (W == 0xE0) return  15;          /* X4~X8 黑 */
 	if ((W & 0xC3) == 0) return 0;      /* 两端白：直行 */
 
-	if (W == 0xEF) return -1;
-	if (W == 0xCF) return -2;
-	if (W == 0x9F) return -8;
-	if (W == 0x7F) return -10;
+	/* 中间两档加高：原厂给 ±1/±2 偏小，8 路下会先偏很多才纠正 → S 形 */
+	if (W == 0xEF) return -3;          /* 只有 X4 */
+	if (W == 0xCF) return -5;          /* X3、X4 */
+	if (W == 0x9F) return -8;          /* X2、X3 */
+	if (W == 0x7F) return -10;         /* 只有 X1 */
 
-	if (W == 0xF7) return  1;
-	if (W == 0xF3) return  2;
-	if (W == 0xF9) return  8;
-	if (W == 0xFE) return  10;
+	if (W == 0xF7) return  3;          /* 只有 X5 */
+	if (W == 0xF3) return  5;          /* X5、X6 */
+	if (W == 0xF9) return  8;          /* X6、X7 */
+	if (W == 0xFE) return  10;         /* 只有 X8 */
 
 	if (W == 0xE7) return 0;
 
