@@ -284,32 +284,38 @@ void follow_tick(int ms)
     }
 
 
-    /* ---------- 直道 / 弯道模式切换 ----------
-     * 入弯：最外侧 X1 或 X8 亮，连续 2 帧
-     * 出弯：中线 X4 或 X5 亮，连续 5 帧
+    /* ---------- 直道 / 弯道模式切换（多边形：先内后外） ----------
+     * 居中 = X4 和 X5 都亮；一开始转弯，只会其中一颗亮
+     * 入弯：只有 X4 或只有 X5（内侧先偏），连续 2 帧
+     * 出弯：X4 和 X5 都亮（回到正中间），连续 5 帧
      */
-    if ((m & 0x81U) != 0U) {
-        state.curve_out_cnt = 0;
-        if (state.curve_in_cnt < 2) {
-            state.curve_in_cnt++;
-        }
-        if (state.curve_in_cnt >= 2) {
-            state.curve_mode = 1;
-        }
-    }
-    else {
-        state.curve_in_cnt = 0;
+    {
+        int centered = ((m & 0x18U) == 0x18U);
+        int inner_off = ((m & 0x18U) != 0U) && !centered;
 
-        if ((m & 0x18U) != 0U) {
-            if (state.curve_out_cnt < 5) {
-                state.curve_out_cnt++;
+        if (inner_off) {
+            state.curve_out_cnt = 0;
+            if (state.curve_in_cnt < 2) {
+                state.curve_in_cnt++;
             }
-            if (state.curve_out_cnt >= 5) {
-                state.curve_mode = 0;
+            if (state.curve_in_cnt >= 2) {
+                state.curve_mode = 1;
             }
         }
         else {
-            state.curve_out_cnt = 0;
+            state.curve_in_cnt = 0;
+
+            if (centered) {
+                if (state.curve_out_cnt < 5) {
+                    state.curve_out_cnt++;
+                }
+                if (state.curve_out_cnt >= 5) {
+                    state.curve_mode = 0;
+                }
+            }
+            else {
+                state.curve_out_cnt = 0;
+            }
         }
     }
 
