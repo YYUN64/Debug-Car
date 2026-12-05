@@ -23,6 +23,7 @@
 
 enum {
     PERIOD_MS = 5,
+    REV_HOLD_MS = 200,       /* 反转补丁保持时间 */
     PWM_MAX = 860,
     STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
@@ -60,6 +61,8 @@ static struct {
     int left, right;
     unsigned mask;
     int last_dir;
+    uint32_t rev_until;      /* 反转保持到什么时候 */
+    int rev_side;            /* +1 = 右轮反转，-1 = 左轮反转 */
     int steer_mag;      /* 转向量：只增不减（除非完全丢线才回落） */
     int previous_error, derivative, pd_valid;
 
@@ -151,6 +154,17 @@ void follow_tick(int ms)
     elapsed = now - state.last_tick;
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
+
+    /* 反转保持中：直接按锁存的反转输出 */
+    if ((int32_t)(state.rev_until - now) > 0) {
+        if (state.rev_side > 0) {
+            drive(STRAIGHT_PWM, -220, SLEW_NORMAL);
+        }
+        else {
+            drive(-220, STRAIGHT_PWM, SLEW_NORMAL);
+        }
+        return;
+    }
 
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
@@ -257,9 +271,13 @@ void follow_tick(int ms)
         /* 补丁：最外侧压线 → 对侧轮直接反转，原地急转 */
         if (m & 0x01U) {
             state.right = -220;      /* 看到 X1（最左）→ 右轮反转 */
+            state.rev_side = 1;
+            state.rev_until = now + REV_HOLD_MS;
         }
         else if (m & 0x80U) {
             state.left = -220;       /* 看到 X8（最右）→ 左轮反转 */
+            state.rev_side = -1;
+            state.rev_until = now + REV_HOLD_MS;
         }
     }
 
