@@ -144,7 +144,7 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross, pos, offset, steer;
+    int cross, pos, steer;
 
     int i;
 
@@ -229,16 +229,6 @@ void follow_tick(int ms)
     }
 
     pos = sum / count;
-    offset = magnitude(pos);
-
-    /* 居中（|pos|<=10 覆盖 X4、X5 单独或同时亮）：两轮严格同速，差速为 0 */
-    if (offset <= 10) {
-        state.last_dir = pos < 0 ? -1 : 1;
-        state.left = STRAIGHT_PWM;
-        state.right = STRAIGHT_PWM;
-        motor_set(state.left, state.right);
-        return;
-    }
 
     /* 每一路独立加法（基准 110），方向由左右两侧谁更重决定：
      *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
