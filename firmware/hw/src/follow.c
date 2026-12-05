@@ -312,6 +312,7 @@ void follow_tick(int ms)
         }
         else {
             state.ext_side = 0;
+            state.rev_pending = 0;      /* X1/X8 消失 → 草稿作废 */
         }
 
         /* 检测到 X1/X8：立刻提交请求并锁定目标速度，200ms 后执行 */
@@ -331,10 +332,13 @@ void follow_tick(int ms)
             }
         }
 
-        /* 计时满 200ms → 执行锁存的目标 */
+        /* 满 200ms：此刻 X3==X6 不成立才执行；成立则作废 */
         if (state.rev_pending && (now - state.rev_at) >= REV_DELAY_MS) {
             state.rev_pending = 0;
-            state.rev_until = now + REV_HOLD_MS;
+
+            if ((m & 0x24U) != 0x24U) {
+                state.rev_until = now + REV_HOLD_MS;
+            }
         }
     }
 
