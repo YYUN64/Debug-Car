@@ -171,17 +171,16 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：一直反转，直到触发它的那一路不再亮（或到安全上限） */
+    /* 反转保持中：一直反转，直到读到 X3 和 X6 同时亮才退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int still = (state.rev_side > 0) ? (rm & 0x01U) : (rm & 0x80U);   /* X1 / X8 仍亮 */
 
-        if (still != 0U) {
+        if ((rm & 0x24U) != 0x24U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
         }
 
-        state.rev_until = 0;      /* 图案变了 → 退出反转 */
+        state.rev_until = 0;      /* 看到 X3+X6 → 退出反转 */
     }
 
     m = (unsigned)track_mask() & 0xFFU;
