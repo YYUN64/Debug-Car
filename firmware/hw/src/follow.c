@@ -25,6 +25,7 @@ enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 200,       /* 反转补丁保持时间 */
     REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
+    X36_HOLD_MS = 300,       /* X3+X6 同时亮：速度保持 0.3s */
     PWM_MAX = 860,
     STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
@@ -64,6 +65,8 @@ static struct {
     int last_dir;
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
+    uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
+    int x36_left, x36_right;
     int ext_side;            /* +1 = X8，-1 = X1，0 = 无 */
     int rev_side;            /* +1 = 右轮反转，-1 = 左轮反转 */
     int steer_mag;      /* 转向量：只增不减（除非完全丢线才回落） */
@@ -157,6 +160,12 @@ void follow_tick(int ms)
     elapsed = now - state.last_tick;
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
+
+    /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
+    if ((int32_t)(state.x36_until - now) > 0) {
+        drive(state.x36_left, state.x36_right, SLEW_NORMAL);
+        return;
+    }
 
     /* 反转保持中：直接按锁存的反转输出 */
     if ((int32_t)(state.rev_until - now) > 0) {
@@ -264,12 +273,17 @@ void follow_tick(int ms)
             }
         }
 
-        /* X3 与 X6 同时亮 → 保持速度不变 */
+        /* X3 与 X6 同时亮 → 锁住当前速度 0.3s（跨过 X1/X8 的转弯动作，
+         * 避免被误判成十字） */
         if ((m & 0x24U) == 0x24U) {
-            if (state.left == 0 && state.right == 0) {
-                state.left = STRAIGHT_PWM;
-                state.right = STRAIGHT_PWM;
-            }
+            state.x36_left = (state.left == 0 && state.right == 0)
+                             ? STRAIGHT_PWM : state.left;
+            state.x36_right = (state.left == 0 && state.right == 0)
+                              ? STRAIGHT_PWM : state.right;
+            state.x36_until = now + X36_HOLD_MS;
+
+            drive(state.x36_left, state.x36_right, SLEW_NORMAL);
+            return;
         }
         else {
             /* 反置：左边传感器亮 → 加右轮（往左转）；右边亮 → 加左轮 */
