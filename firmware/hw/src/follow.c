@@ -192,19 +192,32 @@ static int table_err(int m)
 	if ((W & 0xC3) == 0) return 0;      /* 两端白：直行 */
 
 	/* 中间两档加高：原厂给 ±1/±2 偏小，8 路下会先偏很多才纠正 → S 形 */
+	if (W == 0xDF) return -4;          /* 只有 X3 */
+	if (W == 0xBF) return -5;          /* 只有 X2 */
 	if (W == 0xEF) return -3;          /* 只有 X4 */
 	if (W == 0xCF) return -5;          /* X3、X4 */
 	if (W == 0x9F) return -6;          /* X2、X3 */
 	if (W == 0x7F) return -7;          /* 只有 X1（最外侧不再用 10） */
 
 	if (W == 0xF7) return  3;          /* 只有 X5 */
+	if (W == 0xFB) return  4;          /* 只有 X6 */
+	if (W == 0xFD) return  5;          /* 只有 X7 */
 	if (W == 0xF3) return  5;          /* X5、X6 */
 	if (W == 0xF9) return  6;          /* X6、X7 */
 	if (W == 0xFE) return  7;          /* 只有 X8 */
 
 	if (W == 0xE7) return 0;
 
-	return last;                        /* 其它图案：沿用上一次 */
+	/* 其它图案（多路不规则）：按实际位置给一个温和值，绝不沿用上次 */
+	{
+		int p = track_position();
+
+		if (p == 99) {
+			return last;               /* 全白时保持上一次，交给丢线分支 */
+		}
+
+		return p / 6;
+	}
 }
 
 void follow_start(void) {
