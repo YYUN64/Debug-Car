@@ -261,8 +261,8 @@ void follow_tick(int ms)
             }
         }
 
-        /* X1 与 X8 同时亮 → 保持速度不变 */
-        if ((m & 0x81U) == 0x81U) {
+        /* X3 与 X5 同时亮 → 保持速度不变 */
+        if ((m & 0x14U) == 0x14U) {
             if (state.left == 0 && state.right == 0) {
                 state.left = STRAIGHT_PWM;
                 state.right = STRAIGHT_PWM;
@@ -277,11 +277,8 @@ void follow_tick(int ms)
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
 
-        /* 补丁：最外侧压线 → 对侧轮直接反转，原地急转（两端都亮时不触发） */
-        if ((m & 0x81U) == 0x81U) {
-            /* 保持，不做反转 */
-        }
-        else if (m & 0x01U) {
+        /* 补丁：最外侧压线 → 对侧轮直接反转，原地急转 */
+        if (m & 0x01U) {
             state.right = -220;      /* 看到 X1（最左）→ 右轮反转 */
             state.rev_side = 1;
             state.rev_until = now + REV_HOLD_MS;
