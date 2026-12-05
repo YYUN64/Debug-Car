@@ -49,6 +49,12 @@ enum {
     REACQUIRE_FRAMES = 2,
     I2C_FAIL_MS = 100,
 
+    TURN_HOLD_MS = 1000,       /* X1/X8 单独：原地急转保持多久 */
+    TURN_PAIR_HOLD_MS = 1200,  /* X1X2 / X7X8：保持多久（可单独设） */
+    TURN_PAIR_PWM = 180,       /* X1X2/X7X8 稳态反向 PWM（90 太小，转不动） */
+    TURN_KICK_PWM = 500,       /* 起转脉冲：先给大占空比把轮子带动起来 */
+    TURN_KICK_MS = 50,
+
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
     CROSS_STOP_COUNT = 5
@@ -68,9 +74,10 @@ static struct {
 
     int cross_run, cross_latched, cross_clear, crosses;
 
-    /* 特殊转弯保持：触发后锁住一段时间，避免图案一闪而过导致“只停一下” */
-    uint32_t turn_until;
-    int turn_outer, turn_inner, turn_dir;
+    /* 特殊转弯保持 */
+    uint32_t turn_started_at, turn_hold_ms, turn_kick_at;
+    unsigned turn_mask;
+    int turn_outer, turn_inner, turn_dir, turn_kick_pending;
     uint32_t started_at, last_tick, lap_ms;
 } state;
 
@@ -107,6 +114,33 @@ static void drive(int left, int right, int step)
     motor_set(state.left, state.right);
 }
 
+/* 保持期间按锁存动作输出；低占空比反转前先给一个起转脉冲 */
+static void drive_held_turn(uint32_t now)
+{
+    int inner = state.turn_inner;
+
+    if (state.turn_kick_pending) {
+        inner = -TURN_KICK_PWM;
+    }
+    else if ((state.turn_mask == 0x03U || state.turn_mask == 0xC0U) &&
+             now - state.turn_kick_at < TURN_KICK_MS) {
+        inner = -TURN_KICK_PWM;
+    }
+
+    if (state.turn_dir > 0) {
+        drive(state.turn_outer, inner, SLEW_TURN);
+    }
+    else {
+        drive(inner, state.turn_outer, SLEW_TURN);
+    }
+
+    if (state.turn_kick_pending &&
+        (state.turn_dir > 0 ? state.right : state.left) == -TURN_KICK_PWM) {
+        state.turn_kick_pending = 0;
+        state.turn_kick_at = now;
+    }
+}
+
 void follow_start(void)
 {
     follow_stop();
@@ -129,6 +163,10 @@ void follow_start(void)
 void follow_stop(void)
 {
     state.running = 0;
+    state.turn_hold_ms = 0;
+    state.turn_mask = 0;
+    state.turn_kick_pending = 0;
+    state.pd_valid = 0;
     state.left = 0;
     state.right = 0;
     motor_stop();
@@ -189,21 +227,14 @@ void follow_tick(int ms)
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
 
-    /* 特殊转弯保持中：直接按锁存的动作输出，不受当前图案影响 */
-    if (state.turn_until != 0U && (int32_t)(state.turn_until - now) > 0) {
-        if (state.turn_dir > 0) {
-            drive(state.turn_outer, state.turn_inner, SLEW_TURN);
-        }
-        else {
-            drive(state.turn_inner, state.turn_outer, SLEW_TURN);
-        }
-        return;
-    }
-    state.turn_until = 0;
-
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
     if (!track_ok()) {
+        if (state.turn_hold_ms != 0U) {
+            state.turn_hold_ms = 0;
+            state.turn_kick_pending = 0;
+            drive(0, 0, PWM_MAX);
+        }
         state.pd_valid = 0;
         state.reacquire = 0;
         state.cross_run = 0;
@@ -216,6 +247,18 @@ void follow_tick(int ms)
         return;  /* 短暂通信失败保持上一条电机指令。 */
     }
     state.i2c_failed = 0;
+
+    if (state.turn_hold_ms != 0U) {
+        if (now - state.turn_started_at < state.turn_hold_ms) {
+            drive_held_turn(now);
+            return;
+        }
+        state.turn_hold_ms = 0;
+        state.turn_kick_pending = 0;
+    }
+    if (m != state.turn_mask) {
+        state.turn_mask = 0;
+    }
 
     for (i = 0; i < 8; ++i) {
         if (m & (1U << i)) {
@@ -295,46 +338,30 @@ void follow_tick(int ms)
         extreme = ((m & 0xFEU) == 0U);      /* 只有 X1 单独亮 */
     }
 
-    /* --- 特殊转弯 ---
-     * 只有 X1/X8：原地急转——外轮加速、内轮反转
-     * X1X2 或 X7X8：内轮轻微反转
+    /* --- 特殊转弯（精确图案，触发后保持一段时间） ---
+     * X1/X8 单独：外 220 / 内 -220 原地急转
+     * X1X2/X7X8 ：外 220 / 内 -180（先 -500 起转 50ms）
+     * X2X3/X6X7 ：外 260 / 内 110 边走边拐
      */
-    {
-        int sp_dir = 0;
-        int sp_outer = 0;
-        int sp_inner = 0;
+    if (m != state.turn_mask &&
+        (m == 0x01U || m == 0x80U || m == 0x03U || m == 0xC0U ||
+         m == 0x06U || m == 0x60U)) {
+        int pair = (m == 0x03U || m == 0xC0U);
+        int forward_arc = (m == 0x06U || m == 0x60U);
 
-        if ((m & 0x03U) == 0x01U || (m & 0xC0U) == 0x80U) {   /* X1 亮、X2 不亮 / 对称 */
-            sp_dir = ((m & 0x01U) != 0U) ? -1 : 1;
-            sp_outer = 220;                  /* 外轮不加速，固定 220 */
-            sp_inner = -220;                 /* 内轮反转 */
-        }
-        else if ((m & 0x07U) == 0x03U || (m & 0xE0U) == 0xC0U) {   /* X1X2 亮、X3 不亮 */
-            sp_dir = ((m & 0x01U) != 0U) ? -1 : 1;
-            sp_outer = 220;                  /* 外轮固定 220 */
-            sp_inner = -90;                  /* 内轮轻微反转 */
-        }
-
-        if (sp_dir == 0 && (m == 0x06U || m == 0x60U)) {
-            sp_dir = (m == 0x06U) ? -1 : 1;
-            sp_outer = STRAIGHT_PWM;         /* 外轮保持基速 260 */
-            sp_inner = 110;                  /* 内轮降到 110 */
-        }
-
-        if (sp_dir != 0) {
-            state.last_dir = sp_dir;
-            state.turn_until = now + 300;      /* 保持 300ms，让反转真正转起来 */
-            state.turn_outer = sp_outer;
-            state.turn_inner = sp_inner;
-            state.turn_dir = sp_dir;
-            if (sp_dir > 0) {
-                drive(sp_outer, sp_inner, SLEW_TURN);
-            }
-            else {
-                drive(sp_inner, sp_outer, SLEW_TURN);
-            }
-            return;
-        }
+        state.turn_mask = m;
+        state.turn_dir = (m & 0x0FU) ? -1 : 1;
+        state.turn_outer = forward_arc ? STRAIGHT_PWM : 220;
+        state.turn_inner = forward_arc ? 110 : (pair ? -TURN_PAIR_PWM : -220);
+        state.turn_started_at = now;
+        state.turn_hold_ms = pair ? TURN_PAIR_HOLD_MS : TURN_HOLD_MS;
+        state.turn_kick_pending = pair;
+        state.last_dir = state.turn_dir;
+        state.pd_valid = 0;
+        state.cross_run = 0;
+        state.cross_clear = 0;
+        drive_held_turn(now);
+        return;
     }
 
     if (magnitude(pos) > CENTER_DEADBAND || blend > 0)
