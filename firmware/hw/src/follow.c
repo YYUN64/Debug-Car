@@ -174,7 +174,7 @@ void follow_tick(int ms)
     /* 反转保持中：一直反转，直到触发它的那一路不再亮（或到安全上限） */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int still = (state.rev_side > 0) ? (rm & 0x01U) : (rm & 0x80U);
+        int still = (state.rev_side > 0) ? (rm & 0x01U) : (rm & 0x80U);   /* X1 / X8 仍亮 */
 
         if (still != 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
@@ -203,7 +203,7 @@ void follow_tick(int ms)
                 state.rev_discard = 0;      /* 到点：丢弃，不执行 */
             }
             else {
-                state.rev_until = now + REV_HOLD_MS;   /* 到点：执行 */
+                state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
             }
         }
         else {
@@ -354,14 +354,14 @@ void follow_tick(int ms)
             state.rev_discard = 0;
             state.rev_at = now;
 
-            if (state.ext_side == -1) {          /* X1 → 右轮反转 */
-                state.rev_left = state.left;
-                state.rev_right = -220;
+            if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
+                state.rev_left = -300;
+                state.rev_right = 300;
                 state.rev_side = 1;
             }
-            else {                               /* X8 → 左轮反转 */
-                state.rev_left = -220;
-                state.rev_right = state.right;
+            else {                               /* X8 → 右轮反转，原地右转 */
+                state.rev_left = 300;
+                state.rev_right = -300;
                 state.rev_side = -1;
             }
         }
