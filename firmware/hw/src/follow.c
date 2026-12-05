@@ -67,6 +67,10 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
+
+    /* 特殊转弯保持：触发后锁住一段时间，避免图案一闪而过导致“只停一下” */
+    uint32_t turn_until;
+    int turn_outer, turn_inner, turn_dir;
     uint32_t started_at, last_tick, lap_ms;
 } state;
 
@@ -184,6 +188,18 @@ void follow_tick(int ms)
     elapsed = now - state.last_tick;
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
+
+    /* 特殊转弯保持中：直接按锁存的动作输出，不受当前图案影响 */
+    if (state.turn_until != 0U && (int32_t)(state.turn_until - now) > 0) {
+        if (state.turn_dir > 0) {
+            drive(state.turn_outer, state.turn_inner, SLEW_TURN);
+        }
+        else {
+            drive(state.turn_inner, state.turn_outer, SLEW_TURN);
+        }
+        return;
+    }
+    state.turn_until = 0;
 
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
@@ -307,6 +323,10 @@ void follow_tick(int ms)
 
         if (sp_dir != 0) {
             state.last_dir = sp_dir;
+            state.turn_until = now + 300;      /* 保持 300ms，让反转真正转起来 */
+            state.turn_outer = sp_outer;
+            state.turn_inner = sp_inner;
+            state.turn_dir = sp_dir;
             if (sp_dir > 0) {
                 drive(sp_outer, sp_inner, SLEW_TURN);
             }

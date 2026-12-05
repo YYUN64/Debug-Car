@@ -39,35 +39,6 @@ static void draw_track_bar(void)
 		}
 	}
 
-	/* 调试：显示当前左右 PWM，判断转弯时到底谁快谁慢 */
-	{
-		char buf[16];
-		int n = 0;
-		int v = follow_left_pwm();
-		int w = follow_right_pwm();
-
-		{
-			int mk = follow_mask();
-			static const char hex[] = "0123456789ABCDEF";
-
-			buf[n++] = 'M';
-			buf[n++] = hex[(mk >> 4) & 0xF];
-			buf[n++] = hex[mk & 0xF];
-			buf[n++] = ' ';
-		}
-
-		buf[n++] = 'L';
-		if (v >= 100) buf[n++] = (char)('0' + (v / 100) % 10);
-		if (v >= 10)  buf[n++] = (char)('0' + (v / 10) % 10);
-		buf[n++] = (char)('0' + v % 10);
-		buf[n++] = ' ';
-		buf[n++] = 'R';
-		if (w >= 100) buf[n++] = (char)('0' + (w / 100) % 10);
-		if (w >= 10)  buf[n++] = (char)('0' + (w / 10) % 10);
-		buf[n++] = (char)('0' + w % 10);
-		buf[n] = '\0';
-		gfx_text(0, 40, buf);
-	}
 }
 
 /* 跑完一圈后显示用时：T 12s（第 4 行） */
