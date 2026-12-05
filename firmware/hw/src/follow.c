@@ -66,6 +66,9 @@ static struct {
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
+    int rev_pending;         /* 已提交反转请求，等待执行 */
+    uint32_t rev_at;         /* 请求提交时刻 */
+    int rev_left, rev_right; /* 提交时锁定的目标速度 */
     int x36_left, x36_right;
     int ext_side;            /* +1 = X8，-1 = X1，0 = 无 */
     int rev_side;            /* +1 = 右轮反转，-1 = 左轮反转 */
@@ -169,12 +172,7 @@ void follow_tick(int ms)
 
     /* 反转保持中：直接按锁存的反转输出 */
     if ((int32_t)(state.rev_until - now) > 0) {
-        if (state.rev_side > 0) {
-            drive(STRAIGHT_PWM, -220, SLEW_NORMAL);
-        }
-        else {
-            drive(-220, STRAIGHT_PWM, SLEW_NORMAL);
-        }
+        drive(state.rev_left, state.rev_right, SLEW_NORMAL);
         return;
     }
 
@@ -284,6 +282,7 @@ void follow_tick(int ms)
 
             /* 跳过这次 X1/X8 的反转：清掉它的 200ms 计时 */
             state.ext_side = 0;
+            state.rev_pending = 0;
             state.rev_until = 0;
 
             drive(state.x36_left, state.x36_right, SLEW_NORMAL);
@@ -315,14 +314,26 @@ void follow_tick(int ms)
             state.ext_side = 0;
         }
 
-        if (state.ext_side == -1 && now - state.ext_since >= REV_DELAY_MS) {
-            state.right = -220;      /* X1 持续亮了 200ms → 右轮反转 */
-            state.rev_side = 1;
-            state.rev_until = now + REV_HOLD_MS;
+        /* 检测到 X1/X8：立刻提交请求并锁定目标速度，200ms 后执行 */
+        if (state.ext_side != 0 && state.rev_pending == 0) {
+            state.rev_pending = 1;
+            state.rev_at = now;
+
+            if (state.ext_side == -1) {          /* X1 → 右轮反转 */
+                state.rev_left = state.left;
+                state.rev_right = -220;
+                state.rev_side = 1;
+            }
+            else {                               /* X8 → 左轮反转 */
+                state.rev_left = -220;
+                state.rev_right = state.right;
+                state.rev_side = -1;
+            }
         }
-        else if (state.ext_side == 1 && now - state.ext_since >= REV_DELAY_MS) {
-            state.left = -220;       /* X8 持续亮了 200ms → 左轮反转 */
-            state.rev_side = -1;
+
+        /* 计时满 200ms → 执行锁存的目标 */
+        if (state.rev_pending && (now - state.rev_at) >= REV_DELAY_MS) {
+            state.rev_pending = 0;
             state.rev_until = now + REV_HOLD_MS;
         }
     }
