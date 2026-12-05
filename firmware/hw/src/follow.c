@@ -365,18 +365,6 @@ void follow_tick(int ms)
                 state.rev_side = -1;
             }
         }
-
-        /* 满 200ms：X3==X6 成立 → 丢弃草稿；否则抄到纸上执行 */
-        if (state.rev_pending && (now - state.rev_at) >= REV_DELAY_MS) {
-            state.rev_pending = 0;
-
-            if ((m & 0x24U) == 0x24U) {
-                /* 丢弃，什么也不做（若此刻 X3X6 亮，下面的锁速度分支会接管） */
-            }
-            else {
-                state.rev_until = now + REV_HOLD_MS;
-            }
-        }
     }
 
     drive(state.left, state.right, SLEW_NORMAL);
