@@ -24,7 +24,8 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
+    REV_DELAY_MS = 200,      /* X1/X8 亮起后延迟多久才反转 */
+    REV_DELAY_SOFT_MS = 30,  /* X2/X7 的等待时间（短，快速反应） */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
@@ -225,7 +226,11 @@ void follow_tick(int ms)
             state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
         }
 
-        if ((now - state.rev_at) >= REV_DELAY_MS) {
+        {
+            uint32_t wait = (state.rev_side == 2 || state.rev_side == -2)
+                            ? REV_DELAY_SOFT_MS : REV_DELAY_MS;
+
+        if ((now - state.rev_at) >= wait) {
             state.rev_pending = 0;
 
             if (state.rev_discard) {
@@ -238,6 +243,7 @@ void follow_tick(int ms)
         else {
             drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
             return;
+        }
         }
     }
     if (!track_ok()) {
