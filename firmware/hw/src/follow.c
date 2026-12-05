@@ -276,6 +276,38 @@ void follow_tick(int ms)
         extreme = ((m & 0xFEU) == 0U);      /* 只有 X1 单独亮 */
     }
 
+    /* --- 特殊转弯 ---
+     * 只有 X1/X8：原地急转——外轮加速、内轮反转
+     * X1X2 或 X7X8：内轮轻微反转
+     */
+    {
+        int sp_dir = 0;
+        int sp_outer = 0;
+        int sp_inner = 0;
+
+        if (m == 0x01U || m == 0x80U) {
+            sp_dir = (m == 0x01U) ? -1 : 1;
+            sp_outer = STRAIGHT_PWM * 2;     /* 外轮加速 */
+            sp_inner = -220;                 /* 内轮反转 */
+        }
+        else if (m == 0x03U || m == 0xC0U) {
+            sp_dir = (m == 0x03U) ? -1 : 1;
+            sp_outer = STRAIGHT_PWM * 3 / 2; /* 外轮 1.5 倍 */
+            sp_inner = -90;                  /* 内轮轻微反转 */
+        }
+
+        if (sp_dir != 0) {
+            state.last_dir = sp_dir;
+            if (sp_dir > 0) {
+                drive(sp_outer, sp_inner, SLEW_TURN);
+            }
+            else {
+                drive(sp_inner, sp_outer, SLEW_TURN);
+            }
+            return;
+        }
+    }
+
     if (magnitude(pos) > CENTER_DEADBAND || blend > 0)
         state.last_dir = dir;
 
@@ -310,9 +342,9 @@ void follow_tick(int ms)
         steer = clamp(p + clamp(KD * state.derivative, -D_LIMIT, D_LIMIT),
                       -PD_LIMIT, PD_LIMIT);
 
-        /* 只有 X2 或 X7 单独亮：转向力度再加强 20% */
+        /* 只有 X2 或 X7 单独亮：转向力度加强 50% */
         if (m == 0x02U || m == 0x40U) {
-            steer = steer * 12 / 10;
+            steer = steer * 15 / 10;
             steer = clamp(steer, -PD_LIMIT, PD_LIMIT);
         }
     }
@@ -322,14 +354,9 @@ void follow_tick(int ms)
         int outer;
         int inner;
 
-        if (extreme) {
-            outer = STRAIGHT_PWM * 2;      /* X1/X8 单独亮：外轮 2 倍基速，急转 */
-            inner = ARC_INNER_PWM;
-        }
-        else {
-            outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 普通弯：只降速 */
-            inner = ARC_INNER_PWM;
-        }
+        (void)extreme;
+        outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;   /* 普通弯：只降速 */
+        inner = ARC_INNER_PWM;
 
         arc_left  = (dir > 0) ? outer : inner;
         arc_right = (dir > 0) ? inner : outer;
