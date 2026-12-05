@@ -25,10 +25,9 @@ enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
     REV_DELAY_MS = 200,      /* X1/X8 亮起后延迟多久才反转 */
-    REV_DELAY_SOFT_MS = 30,  /* X2/X7 的等待时间（短，快速反应） */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
-    STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
+    STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
     LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
@@ -177,25 +176,10 @@ void follow_tick(int ms)
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         unsigned watch;
 
-        /* 正在执行 X2/X7 的反转时，若最外侧 X1/X8 亮起 → 升级为 ±300 分支 */
-        if (state.rev_side == 2 || state.rev_side == -2) {
-            if (rm & 0x01U) {
-                state.rev_left = -300;
-                state.rev_right = 300;
-                state.rev_side = 1;
-            }
-            else if (rm & 0x80U) {
-                state.rev_left = 300;
-                state.rev_right = -300;
-                state.rev_side = -1;
-            }
-        }
-
         switch (state.rev_side) {
         case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
         case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
-        case  2: watch = (rm & 0x08U); break;   /* X2 触发 → X4 亮退出 */
-        default: watch = (rm & 0x10U); break;   /* X7 触发 → X5 亮退出 */
+        default: watch = (rm & 0x08U); break;   /* 其余按 X4 亮退出 */
         }
 
         int done = (int)watch;
@@ -222,8 +206,7 @@ void follow_tick(int ms)
      *   ④ 其它                → 速度锁 220/220 继续等
      */
     if (state.rev_pending) {
-        uint32_t wait = (state.rev_side == 2 || state.rev_side == -2)
-                        ? REV_DELAY_SOFT_MS : REV_DELAY_MS;
+        uint32_t wait = REV_DELAY_MS;
 
         /* ① X3==X6：直接退出 */
         if ((m & 0x24U) == 0x24U) {
@@ -345,8 +328,8 @@ void follow_tick(int ms)
      */
     {
         static const int k_inc[8] = { 0, 0, 80, 120, 120, 80, 0, 0 };
-        int lsum = 120;
-        int rsum = 120;
+        int lsum = 90;
+        int rsum = 90;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -421,18 +404,7 @@ void follow_tick(int ms)
                 state.ext_since = now;
             }
         }
-        else if (m & 0x02U) {          /* X2：弱一级的反转 */
-            if (state.ext_side != -2) {
-                state.ext_side = -2;
-                state.ext_since = now;
-            }
-        }
-        else if (m & 0x40U) {          /* X7：弱一级的反转 */
-            if (state.ext_side != 2) {
-                state.ext_side = 2;
-                state.ext_since = now;
-            }
-        }
+
         else {
             state.ext_side = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
@@ -460,13 +432,13 @@ void follow_tick(int ms)
                 state.rev_side = -1;
             }
             else if (state.ext_side == -2) {     /* X2 → 左轮 0 / 右轮 220 */
-                state.rev_left = 0;
+                state.rev_left = 110;
                 state.rev_right = 220;
                 state.rev_side = 2;
             }
             else {                               /* X7 → 左轮 220 / 右轮 0 */
                 state.rev_left = 220;
-                state.rev_right = 0;
+                state.rev_right = 110;
                 state.rev_side = -2;
             }
             }
