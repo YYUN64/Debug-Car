@@ -287,7 +287,7 @@ void follow_tick(int ms)
 
         if (m == 0x01U || m == 0x80U) {
             sp_dir = (m == 0x01U) ? -1 : 1;
-            sp_outer = STRAIGHT_PWM * 2;     /* 外轮加速 */
+            sp_outer = 220;                  /* 外轮不加速，固定 220 */
             sp_inner = -220;                 /* 内轮反转 */
         }
         else if (m == 0x03U || m == 0xC0U) {
