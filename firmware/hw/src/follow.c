@@ -240,34 +240,43 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 每一路独立加法，互不干扰（基准 110，不为 0 就不清零）：
+    /* 每一路独立加法（基准 110），方向由左右两侧谁更重决定：
      *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
      *   右侧 X8 +80、X7 +30、X6 +50、X5 +20
-     * 亮哪一路就加哪一路，累加完直接作为转向量；方向由线在左还是在右决定。
+     * 左侧重 → 往左；右侧重 → 往右；两侧相等（居中）→ 差速 0。
+     * 大小 = 110 + 两侧累加之和，只加不减。
      */
     {
         static const int k_inc[8] = { 80, 30, 50, 20, 20, 50, 30, 80 };
-        int sum = 0;
+        int lsum = 0;
+        int rsum = 0;
         int i2;
 
-        for (i2 = 0; i2 < 8; i2++) {
+        for (i2 = 0; i2 < 4; i2++) {
             if (m & (1u << i2)) {
-                sum += k_inc[i2];
+                lsum += k_inc[i2];
+            }
+        }
+        for (i2 = 4; i2 < 8; i2++) {
+            if (m & (1u << i2)) {
+                rsum += k_inc[i2];
             }
         }
 
-        steer = 110 + sum;              /* 永远在 110 基础上加 */
+        if (lsum == 0 && rsum == 0) {
+            steer = 0;
+        }
+        else if (lsum > rsum) {
+            steer = -(110 + lsum + rsum);
+        }
+        else if (rsum > lsum) {
+            steer = 110 + lsum + rsum;
+        }
+        else {
+            steer = 0;                       /* 两侧一样重 = 居中 */
+        }
     }
 
-    if (pos < 0) {
-        state.last_dir = -1;
-    }
-    else if (pos > 0) {
-        state.last_dir = 1;
-    }
-    /* pos == 0（正对中线）时沿用上一次的方向 */
-
-    steer *= state.last_dir;
     state.left = STRAIGHT_PWM + steer;
     state.right = STRAIGHT_PWM - steer;
     drive(state.left, state.right, SLEW_NORMAL);
