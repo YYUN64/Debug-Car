@@ -241,7 +241,7 @@ void follow_tick(int ms)
      */
     {
         static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
-        int lsum = 70;
+        int lsum = 0;            /* 必须从 0 开始，之前是 70 → 居中时总偏左 */
         int rsum = 0;
         int amount;
         int i2;
