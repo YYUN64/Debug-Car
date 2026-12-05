@@ -225,10 +225,10 @@ void follow_tick(int ms)
     }
 
 
-    /* 每一侧的累加量直接加到该侧轮速上（不做两侧比较、不做减法）：
-     *   左侧：lsum 初值 + X1~X4 的增量
-     *   右侧：rsum 初值 + X5~X8 的增量
-     *   left = 110 + lsum，right = 110 + rsum
+    /* 累加量直接加到轮速上，且左右反置：
+     *   左侧传感器（X1~X4）→ 加给右轮
+     *   右侧传感器（X5~X8）→ 加给左轮
+     *   left = 110 + rsum，right = 110 + lsum
      */
     {
         static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
@@ -247,9 +247,9 @@ void follow_tick(int ms)
             }
         }
 
-        /* 每一侧的累加量直接加到该侧轮速上：加 70 就是速度 +70 */
-        state.left = STRAIGHT_PWM + lsum;
-        state.right = STRAIGHT_PWM + rsum;
+        /* 反置：左边传感器亮 → 加右轮（往左转）；右边亮 → 加左轮 */
+        state.left = STRAIGHT_PWM + rsum;
+        state.right = STRAIGHT_PWM + lsum;
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
