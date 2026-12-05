@@ -29,14 +29,14 @@ enum {
     LEFT_TRIM_PCT = 0,
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
-    FORWARD_MIN_PWM = 140,     /* 按带载持续转动实测调整 */
+    FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
     PD_LIMIT = 140,
     KD = 2,
     D_LIMIT = 35,
 
     ARC_BEGIN = 30,
     ARC_FULL = 60,
-    ARC_OUTER_PWM = 620,     /* 随基速一起降，保持轮差比例 */
+    ARC_OUTER_PWM = 540,     /* 直角别再猛：轮差从 480 收到 380 */
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
 
@@ -282,9 +282,11 @@ void follow_tick(int ms)
      * 分界点 |error| = 10、25（死区 5 时对应 |pos| = 15、30），切段连续 */
     {
         int abs_error = magnitude(error);
-        int p = 4 * clamp(abs_error, 0, 10)
-              + clamp(abs_error - 10, 0, 15)
-              + clamp(abs_error - 25, 0, 70) / 2;
+        /* 斜率 5 / 1.5 / 0.5（×2 后用整数算，保留 0.5 精度）：
+         * 小偏差更灵（X4/X5：20 → 25），大偏差不加，靠强弧兜底 */
+        int p = (10 * clamp(abs_error, 0, 10)
+              +  3 * clamp(abs_error - 10, 0, 15)
+              +      clamp(abs_error - 25, 0, 70)) / 2;
 
         if (error < 0) {
             p = -p;
