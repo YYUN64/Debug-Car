@@ -31,7 +31,6 @@ enum {
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
     FORWARD_MIN_PWM = 140,     /* 按带载持续转动实测调整 */
     PD_LIMIT = 140,
-    KP = 2,
     KD = 2,
     D_LIMIT = 35,
 
@@ -279,9 +278,21 @@ void follow_tick(int ms)
     state.previous_error = error;
     state.pd_valid = 1;
 
-    steer = clamp(KP * error +
-                  clamp(KD * state.derivative, -D_LIMIT, D_LIMIT),
-                  -PD_LIMIT, PD_LIMIT);
+    /* 分段 P：中间更灵（斜率 4），过渡区 1，外半段 0.5（两侧不再过猛）
+     * 分界点 |error| = 10、25（死区 5 时对应 |pos| = 15、30），切段连续 */
+    {
+        int abs_error = magnitude(error);
+        int p = 4 * clamp(abs_error, 0, 10)
+              + clamp(abs_error - 10, 0, 15)
+              + clamp(abs_error - 25, 0, 70) / 2;
+
+        if (error < 0) {
+            p = -p;
+        }
+
+        steer = clamp(p + clamp(KD * state.derivative, -D_LIMIT, D_LIMIT),
+                      -PD_LIMIT, PD_LIMIT);
+    }
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
     arc_left = dir > 0 ? ARC_OUTER_PWM : FORWARD_MIN_PWM;
