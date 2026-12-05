@@ -253,6 +253,14 @@ void follow_tick(int ms)
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
+
+        /* 补丁：最外侧压线 → 对侧轮直接反转，原地急转 */
+        if (m & 0x01U) {
+            state.right = -220;      /* 看到 X1（最左）→ 右轮反转 */
+        }
+        else if (m & 0x80U) {
+            state.left = -220;       /* 看到 X8（最右）→ 左轮反转 */
+        }
     }
 
     drive(state.left, state.right, SLEW_NORMAL);
