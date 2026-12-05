@@ -30,6 +30,8 @@ int track_read_reg(int reg);       /* 读任意寄存器（调试扫描用） */
 int track_raw(void);               /* 模块原始字节（调试：核对位序/极性） */
 int track_frames(void);            /* 收到的有效数字帧数（调试） */
 void track_keepalive(void);        /* 主循环里定期调用：没收到帧就重发命令 */
+unsigned track_latch(void);      /* 累计锁存：读到过的位都为 1 */
+void     track_latch_clear(void);
 int track_ok(void);
 
 #endif /* TRACK_H */

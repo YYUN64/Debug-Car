@@ -27,6 +27,7 @@
 #define I2C_DLY_LOOPS 20       /* ≈38kHz；改小会丢位！ */
 
 static int s_ok = 0;
+static unsigned s_latch = 0;   /* 读到的每一位都锁存，直到显式清除 */
 static int s_raw = 0;
 
 static void dly(void)
@@ -151,6 +152,7 @@ int track_mask(void)
 
 	s_ok = 1;
 	s_raw = raw;
+	s_latch |= (unsigned)m;
 
 	/* 官方：bit7..bit0 = X1..X8，0 = 黑线
 	 * 统一成 bit0 = X1，1 = 压黑线 → 取反并倒序 */
@@ -199,6 +201,16 @@ int track_position(void)
 
 /* 兼容旧接口 */
 int track_read_reg(int reg)   { (void)reg; return -1; }
+unsigned track_latch(void)
+{
+	return s_latch;
+}
+
+void track_latch_clear(void)
+{
+	s_latch = 0;
+}
+
 int track_raw(void)           { return s_raw; }
 int track_ok(void)            { return s_ok; }
 int track_frames(void)        { return 0; }

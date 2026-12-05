@@ -79,6 +79,7 @@ static struct {
     uint32_t turn_started_at, turn_hold_ms, turn_kick_at;
     unsigned turn_mask;
     int turn_outer, turn_inner, turn_dir, turn_kick_pending;
+    int latch_active;
     uint32_t started_at, last_tick, lap_ms;
 } state;
 
@@ -251,11 +252,12 @@ void follow_tick(int ms)
 
     /* 动态转弯：保持期间一直看灰度，中线回来了就立刻结束，不等固定时间 */
     if (state.turn_hold_ms != 0U) {
-        unsigned hm = (unsigned)track_mask() & 0xFFU;
+        (void)track_mask();          /* 本拍读一次，锁存由 track.c 负责 */
         uint32_t held = now - state.turn_started_at;
 
-        if (hm != 0U && (hm & 0x18U) != 0U && held >= TURN_MIN_MS) {
-            state.turn_hold_ms = 0;          /* X4/X5 看到线 → 转够了 */
+        if ((track_latch() & 0x18U) != 0U && held >= TURN_MIN_MS) {
+            state.turn_hold_ms = 0;          /* 锁存到过中线 → 转够了 */
+            track_latch_clear();
             state.turn_kick_pending = 0;
             state.pd_valid = 0;
             state.turn_mask = 0;
@@ -369,6 +371,8 @@ void follow_tick(int ms)
         state.turn_outer = forward_arc ? STRAIGHT_PWM : 360;   /* 外轮 360：加速 */
         state.turn_inner = forward_arc ? 110 : 0;              /* 内轮 0：停住 */
         state.turn_started_at = now;
+        state.latch_active = 1;
+        track_latch_clear();
         state.turn_hold_ms = pair ? TURN_PAIR_HOLD_MS : TURN_HOLD_MS;
         state.turn_kick_pending = 0;                           /* 不再反转，无需起转 */
         (void)pair;
