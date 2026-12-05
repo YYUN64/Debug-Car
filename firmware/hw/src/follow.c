@@ -24,7 +24,7 @@
 enum {
     PERIOD_MS = 5,
     PWM_MAX = 860,
-    STRAIGHT_PWM = 260,      /* 350 → 260：直角识别不过来，先降速换时间 */
+    STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
     LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
@@ -248,7 +248,7 @@ void follow_tick(int ms)
             }
         }
 
-        amount = 110 + lsum + rsum;          /* 纯加法 */
+        amount = lsum + rsum;                /* 纯加法：基速已经是 110 */
 
         if (rsum > lsum) {
             state.left = STRAIGHT_PWM + amount;    /* 往右：左轮加速 */
