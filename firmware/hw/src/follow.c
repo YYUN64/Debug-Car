@@ -204,12 +204,28 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
 
-    /* 草稿等待期：每拍都看灰度
-     *   · 期间读到 X3==X6  → 舍去草稿
-     *   · 满 200ms        → 执行草稿
-     *   · 其它             → 速度锁 220/220 等 */
+    /* 草稿等待期（X1/X8 等 200ms，X2/X7 等 30ms），每拍都判断：
+     *   ① X3==X6 成立        → 直接退出（草稿作废，不再反转）
+     *   ② X1/X8 亮起          → 立刻升级为 ±300 并执行
+     *   ③ 等待时间到          → 若期间见过 X3X6 则丢弃，否则执行
+     *   ④ 其它                → 速度锁 220/220 继续等
+     */
     if (state.rev_pending) {
-        /* 等待期间一旦出现 X1/X8：立刻结束等待，直接执行 ±300 */
+        uint32_t wait = (state.rev_side == 2 || state.rev_side == -2)
+                        ? REV_DELAY_SOFT_MS : REV_DELAY_MS;
+
+        /* ① X3==X6：直接退出 */
+        if ((m & 0x24U) == 0x24U) {
+            state.rev_pending = 0;
+            state.rev_discard = 0;
+            state.rev_until = 0;
+            state.left = STRAIGHT_PWM;
+            state.right = STRAIGHT_PWM;
+            motor_set(state.left, state.right);
+            return;
+        }
+
+        /* ② X1/X8 亮起：升级为原地转并立即执行 */
         if (m & 0x01U) {
             state.rev_pending = 0;
             state.rev_left = -300;
@@ -229,28 +245,15 @@ void follow_tick(int ms)
             return;
         }
 
-        if ((m & 0x24U) == 0x24U) {
-            state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
-        }
-
-        {
-            uint32_t wait = (state.rev_side == 2 || state.rev_side == -2)
-                            ? REV_DELAY_SOFT_MS : REV_DELAY_MS;
-
+        /* ③ 等待时间到 */
         if ((now - state.rev_at) >= wait) {
             state.rev_pending = 0;
-
-            if (state.rev_discard) {
-                state.rev_discard = 0;      /* 到点：丢弃，不执行 */
-            }
-            else {
-                state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
-            }
+            state.rev_until = now + 0x7FFFFFFFU;
         }
         else {
-            drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
+            /* ④ 继续等 */
+            drive(220, 220, SLEW_NORMAL);
             return;
-        }
         }
     }
     if (!track_ok()) {
