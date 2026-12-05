@@ -201,22 +201,24 @@ void follow_tick(int ms)
      *   · 满 200ms        → 执行草稿
      *   · 其它             → 速度锁 220/220 等 */
     if (state.rev_pending) {
-        /* 等待期间若出现更高优先级的 X1/X8，覆盖掉 X2/X7 的草稿 */
-        if (state.rev_side != 1 && state.rev_side != -1) {
-            if (m & 0x01U) {
-                state.rev_left = -300;
-                state.rev_right = 300;
-                state.rev_side = 1;
-                state.rev_at = now;         /* 重新计时 */
-                state.rev_discard = 0;
-            }
-            else if (m & 0x80U) {
-                state.rev_left = 300;
-                state.rev_right = -300;
-                state.rev_side = -1;
-                state.rev_at = now;
-                state.rev_discard = 0;
-            }
+        /* 等待期间一旦出现 X1/X8：立刻结束等待，直接执行 ±300 */
+        if (m & 0x01U) {
+            state.rev_pending = 0;
+            state.rev_left = -300;
+            state.rev_right = 300;
+            state.rev_side = 1;
+            state.rev_until = now + 0x7FFFFFFFU;
+            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
+            return;
+        }
+        if (m & 0x80U) {
+            state.rev_pending = 0;
+            state.rev_left = 300;
+            state.rev_right = -300;
+            state.rev_side = -1;
+            state.rev_until = now + 0x7FFFFFFFU;
+            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
+            return;
         }
 
         if ((m & 0x24U) == 0x24U) {
