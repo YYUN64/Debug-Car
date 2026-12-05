@@ -24,7 +24,7 @@
 enum {
     PERIOD_MS = 5,
     PWM_MAX = 860,
-    STRAIGHT_PWM = 350,
+    STRAIGHT_PWM = 260,      /* 350 → 260：直角识别不过来，先降速换时间 */
     CROSS_PWM = 260,
     LEFT_TRIM_PCT = 0,
 
@@ -36,7 +36,7 @@ enum {
 
     ARC_BEGIN = 30,
     ARC_FULL = 60,
-    ARC_OUTER_PWM = 680,
+    ARC_OUTER_PWM = 620,     /* 随基速一起降，保持轮差比例 */
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
 
