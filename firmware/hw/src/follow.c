@@ -292,8 +292,14 @@ void follow_tick(int ms)
         }
         else if (m == 0x03U || m == 0xC0U) {
             sp_dir = (m == 0x03U) ? -1 : 1;
-            sp_outer = STRAIGHT_PWM * 3 / 2; /* 外轮 1.5 倍 */
+            sp_outer = 220;                  /* 外轮固定 220 */
             sp_inner = -90;                  /* 内轮轻微反转 */
+        }
+
+        if (sp_dir == 0 && (m == 0x06U || m == 0x60U)) {
+            sp_dir = (m == 0x06U) ? -1 : 1;
+            sp_outer = STRAIGHT_PWM;         /* 外轮保持基速 260 */
+            sp_inner = 110;                  /* 内轮降到 110 */
         }
 
         if (sp_dir != 0) {
