@@ -19,7 +19,11 @@
 #define TRACK_MIN_SPEED       330     /* 满舵时的基础速度 */
 #define TRACK_KP              2       /* 位置项：5 太大，8 路量化后每跳一格就猛打方向 → 摆头 */
 #define TRACK_KD              8       /* 微分项：加大阻尼，抑制震荡 */
-#define TRACK_DEADBAND        8       /* |pos| 小于这个值不修，避免微抖 */
+#define TRACK_DEADBAND        8       /* 查表模式下不用，保留兼容 */
+
+/* 厂家查表控制（app_irtracking.c）：8 位图案 → 误差 -15..+15 → 差速
+ * 官方约定 x=1 表示白底、x=0 表示黑线，误差正 = 线偏右 */
+#define TRACK_TABLE_K         22      /* 误差 → 差速（15×22=330，配合基速 420） */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
 #define TRACK_SPEED_MAX       860     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
@@ -166,6 +170,39 @@ static void ring_turn(int dir) {
 	}
 	last_left = 0;
 	last_right = 0;
+}
+
+/* 把我们的掩码（bit0=X1，1=黑）换成官方约定 W（bit7=X1，1=白） */
+static int table_err(int m)
+{
+	int W = 0;
+	int i;
+	static int last = 0;
+
+	for (i = 0; i < 8; i++) {
+		int black = (m >> i) & 1;
+		int white = !black;
+
+		W |= white << (7 - i);
+	}
+
+	if (W == 0x07) return -15;          /* X1~X5 黑 */
+	if (W == 0xE0) return  15;          /* X4~X8 黑 */
+	if ((W & 0xC3) == 0) return 0;      /* 两端白：直行 */
+
+	if (W == 0xEF) return -1;
+	if (W == 0xCF) return -2;
+	if (W == 0x9F) return -8;
+	if (W == 0x7F) return -10;
+
+	if (W == 0xF7) return  1;
+	if (W == 0xF3) return  2;
+	if (W == 0xF9) return  8;
+	if (W == 0xFE) return  10;
+
+	if (W == 0xE7) return 0;
+
+	return last;                        /* 其它图案：沿用上一次 */
 }
 
 void follow_start(void) {
@@ -448,11 +485,11 @@ void follow_tick(int ms) {
 	}
 
 	/* ---------- 正常循迹 ---------- */
-	if (pos > -TRACK_DEADBAND && pos < TRACK_DEADBAND) {
-		pos = 0;
-	}
+	{
+		int mm = track_mask();
 
-	steer = pos * TRACK_KP + (pos - last_pos) * TRACK_KD;
+		steer = table_err(mm) * TRACK_TABLE_K;   /* 厂家查表控制 */
+	}
 	last_pos = pos;
 
 #if ENC_ASSIST
@@ -480,11 +517,15 @@ void follow_tick(int ms) {
 	if (steer > TRACK_STEER_MAX)  steer = TRACK_STEER_MAX;
 	if (steer < -TRACK_STEER_MAX) steer = -TRACK_STEER_MAX;
 
-	/* 偏得越多，基础速度越低 */
+	/* 基础速度：小偏差不减，大偏差才收一点，避免“一上道就慢悠悠” */
 	speed = pos;
 	if (speed < 0) speed = -speed;
-	base = TRACK_BASE_SPEED - speed * 2;
-	if (base < TRACK_MIN_SPEED) base = TRACK_MIN_SPEED;
+	if (speed > 20) {
+		base = TRACK_MIN_SPEED;
+	}
+	else {
+		base = TRACK_BASE_SPEED;
+	}
 
 	/* 线偏右（pos > 0）→ 左轮快、右轮慢 */
 	left  = base + steer;
