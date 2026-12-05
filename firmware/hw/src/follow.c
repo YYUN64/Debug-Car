@@ -385,14 +385,14 @@ void follow_tick(int ms)
                 state.rev_right = -300;
                 state.rev_side = -1;
             }
-            else if (state.ext_side == -2) {     /* X2 → 左轮 220 / 右轮 0 */
-                state.rev_left = 220;
-                state.rev_right = 0;
-                state.rev_side = 2;
-            }
-            else {                               /* X7 → 左轮 0 / 右轮 220 */
+            else if (state.ext_side == -2) {     /* X2 → 左轮 0 / 右轮 220 */
                 state.rev_left = 0;
                 state.rev_right = 220;
+                state.rev_side = 2;
+            }
+            else {                               /* X7 → 左轮 220 / 右轮 0 */
+                state.rev_left = 220;
+                state.rev_right = 0;
                 state.rev_side = -2;
             }
         }
