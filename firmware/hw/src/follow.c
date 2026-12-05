@@ -171,16 +171,18 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：一直反转，直到读到 X3 和 X6 同时亮才退出 */
+    /* 反转保持中：X1 触发的转到 X6 亮为止；X8 触发的转到 X3 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
+        int done = (state.rev_side > 0) ? (rm & 0x20U)   /* X6 */
+                                        : (rm & 0x04U);  /* X3 */
 
-        if ((rm & 0x24U) != 0x24U) {
+        if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
         }
 
-        state.rev_until = 0;      /* 看到 X3+X6 → 退出反转 */
+        state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
     }
 
     m = (unsigned)track_mask() & 0xFFU;
