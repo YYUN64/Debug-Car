@@ -172,16 +172,10 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
+    /* 反转保持中：X1→X5、X8→X4、X2→X4、X7→X5 亮就退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         unsigned watch;
-
-        /* X3 和 X6 同时亮 → 也退出反转 */
-        if ((rm & 0x24U) == 0x24U) {
-            state.rev_until = 0;
-            goto rev_done;
-        }
 
         switch (state.rev_side) {
         case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
@@ -198,7 +192,6 @@ void follow_tick(int ms)
         }
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
-        rev_done: ;
     }
 
     m = (unsigned)track_mask() & 0xFFU;
