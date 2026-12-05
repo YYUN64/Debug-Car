@@ -15,13 +15,13 @@
 #include "hw.h"   /* millis / delay_ms */
 #include "regs.h" /* GPIOA */
 
-#define TRACK_BASE_SPEED      160     /* 直道基础速度（PWM 满量程 999） */
-#define TRACK_MIN_SPEED       104     /* 满舵时的基础速度 */
+#define TRACK_BASE_SPEED      520     /* 直道基础速度（PWM 满量程 999）：160 太低，约等于 1V，电机转不动 */
+#define TRACK_MIN_SPEED       330     /* 满舵时的基础速度 */
 #define TRACK_KP              5       /* 位置项 */
 #define TRACK_KD              2       /* 微分项，抑制左右摆 */
 #define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
-#define TRACK_SPEED_MAX       304     /* 单轮上限 */
+#define TRACK_SPEED_MAX       860     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
 #define TRACK_CURVE_POS       30      /* 急弯辅助的最小偏移（单侧内探头的位置）；调小会更早介入 */
 #define TRACK_CURVE_BRAKE_STEP 200    /* 急弯内轮每帧最多下降的 PWM；调大可更快收住内轮 */
@@ -32,15 +32,15 @@
 
 #define TRACK_TRIM_PCT       10
 
-#define TRACK_ARC_INNER      110      /* 强弧线内轮：40 低于电机实际起转，等于没给 */
-#define TRACK_ARC_OUTER      340
+#define TRACK_ARC_INNER      220      /* 强弧线内轮（仍向前） */
+#define TRACK_ARC_OUTER      760
 #define TRACK_ARC_MS         120      /* 单次上限 120ms，每 5ms 重判 */
-#define TRACK_ARC_COOL_MS     30      /* 退出后 30ms 内不再触发同类强弧 */       /* 左轮补偿：实测左偏，先给 10%；补过头（开始右偏）就减到 6~7 */
+#define TRACK_ARC_COOL_MS     30      /* 退出后 30ms 内不再触发同类强弧 */
 
 #define TRACK_PIVOT_ENTER     40      /* |pos| 到这里进入原地转 */
 #define TRACK_PIVOT_EXIT      18      /* 回到这个范围退出原地转 */
-#define TRACK_PIVOT_OUTER     420     /* 原地转：外轮 */
-#define TRACK_PIVOT_INNER     220     /* 原地转：内轮反转的力度 */
+#define TRACK_PIVOT_OUTER     760     /* 原地转：外轮 */
+#define TRACK_PIVOT_INNER     380     /* 原地转：内轮反转的力度 */
 
 #define TRACK_GAP_CENTER_MS   50      /* 跨断口前至少连续居中这么久 */
 #define TRACK_GAP_FORWARD_MS  900     /* 120mm 断口的直行时限 */
