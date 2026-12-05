@@ -309,6 +309,12 @@ void follow_tick(int ms)
 
         steer = clamp(p + clamp(KD * state.derivative, -D_LIMIT, D_LIMIT),
                       -PD_LIMIT, PD_LIMIT);
+
+        /* 只有 X2 或 X7 单独亮：转向力度再加强 20% */
+        if (m == 0x02U || m == 0x40U) {
+            steer = steer * 12 / 10;
+            steer = clamp(steer, -PD_LIMIT, PD_LIMIT);
+        }
     }
     left = STRAIGHT_PWM + steer;
     right = STRAIGHT_PWM - steer;
