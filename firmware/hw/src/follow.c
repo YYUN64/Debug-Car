@@ -186,6 +186,10 @@ void follow_tick(int ms)
 
         int done = (int)watch;
 
+        if ((rm & 0x18U) != 0U) {
+            done = 1;                 /* 兜底：X4 或 X5 看到线也算转出来了 */
+        }
+
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
@@ -327,8 +331,8 @@ void follow_tick(int ms)
      */
     {
         static const int k_inc[8] = { 0, 0, 50, 90, 90, 50, 0, 0 };
-        int lsum = 70;
-        int rsum = 70;
+        int lsum = 110;
+        int rsum = 110;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -369,7 +373,19 @@ void follow_tick(int ms)
         if (state.right > PWM_MAX) state.right = PWM_MAX;
 
         /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转） */
-        if (m & 0x01U) {
+        if ((m & 0x03U) == 0x03U) {          /* X1X2 同时亮 → 按 X1 处理 */
+            if (state.ext_side != -1) {
+                state.ext_side = -1;
+                state.ext_since = now;
+            }
+        }
+        else if ((m & 0xC0U) == 0xC0U) {     /* X7X8 同时亮 → 按 X8 处理 */
+            if (state.ext_side != 1) {
+                state.ext_side = 1;
+                state.ext_since = now;
+            }
+        }
+        else if (m & 0x01U) {
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
