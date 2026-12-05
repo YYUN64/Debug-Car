@@ -24,10 +24,10 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 200,      /* X1/X8 亮起后延迟多久才反转 */
+    REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
-    STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
+    STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
     LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
@@ -171,22 +171,11 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：X1→X5、X8→X4、X2→X4、X7→X5 亮就退出 */
+    /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        unsigned watch;
-
-        switch (state.rev_side) {
-        case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
-        case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
-        default: watch = (rm & 0x08U); break;   /* 其余按 X4 亮退出 */
-        }
-
-        int done = (int)watch;
-
-        if ((rm & 0x18U) != 0U) {
-            done = 1;                 /* 兜底：X4 或 X5 看到线也算转出来了 */
-        }
+        int done = (state.rev_side > 0) ? (rm & 0x10U)   /* X5 */
+                                        : (rm & 0x08U);  /* X4 */
 
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
@@ -199,54 +188,27 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
 
-    /* 草稿等待期（X1/X8 等 200ms，X2/X7 等 30ms），每拍都判断：
-     *   ① X3==X6 成立        → 直接退出（草稿作废，不再反转）
-     *   ② X1/X8 亮起          → 立刻升级为 ±300 并执行
-     *   ③ 等待时间到          → 若期间见过 X3X6 则丢弃，否则执行
-     *   ④ 其它                → 速度锁 220/220 继续等
-     */
+    /* 草稿等待期：每拍都看灰度
+     *   · 期间读到 X3==X6  → 舍去草稿
+     *   · 满 200ms        → 执行草稿
+     *   · 其它             → 速度锁 220/220 等 */
     if (state.rev_pending) {
-        uint32_t wait = REV_DELAY_MS;
-
-        /* ① X3==X6：直接退出 */
         if ((m & 0x24U) == 0x24U) {
-            state.rev_pending = 0;
-            state.rev_discard = 0;
-            state.rev_until = 0;
-            state.left = STRAIGHT_PWM;
-            state.right = STRAIGHT_PWM;
-            motor_set(state.left, state.right);
-            return;
+            state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
         }
 
-        /* ② X1/X8 亮起：升级为原地转并立即执行 */
-        if (m & 0x01U) {
+        if ((now - state.rev_at) >= REV_DELAY_MS) {
             state.rev_pending = 0;
-            state.rev_left = -300;
-            state.rev_right = 300;
-            state.rev_side = 1;
-            state.rev_until = now + 0x7FFFFFFFU;
-            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
-            return;
-        }
-        if (m & 0x80U) {
-            state.rev_pending = 0;
-            state.rev_left = 300;
-            state.rev_right = -300;
-            state.rev_side = -1;
-            state.rev_until = now + 0x7FFFFFFFU;
-            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
-            return;
-        }
 
-        /* ③ 等待时间到 */
-        if ((now - state.rev_at) >= wait) {
-            state.rev_pending = 0;
-            state.rev_until = now + 0x7FFFFFFFU;
+            if (state.rev_discard) {
+                state.rev_discard = 0;      /* 到点：丢弃，不执行 */
+            }
+            else {
+                state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
+            }
         }
         else {
-            /* ④ 继续等 */
-            drive(220, 220, SLEW_NORMAL);
+            drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
             return;
         }
     }
@@ -327,9 +289,9 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 0, 0, 80, 120, 120, 80, 0, 0 };
-        int lsum = 90;
-        int rsum = 90;
+        static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
+        int lsum = 70;
+        int rsum = 70;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -346,16 +308,6 @@ void follow_tick(int ms)
         /* X3 与 X6 同时亮 → 锁住当前速度 0.3s（跨过 X1/X8 的转弯动作，
          * 避免被误判成十字） */
         if ((m & 0x24U) == 0x24U) {
-            /* X3+X6 的同时如果最外侧也亮 → 直接原地转（300/-300） */
-            if (m & 0x01U) {
-                drive(-300, 300, SLEW_NORMAL);
-                return;
-            }
-            if (m & 0x80U) {
-                drive(300, -300, SLEW_NORMAL);
-                return;
-            }
-
             state.x36_left = (state.left == 0 && state.right == 0)
                              ? STRAIGHT_PWM : state.left;
             state.x36_right = (state.left == 0 && state.right == 0)
@@ -380,19 +332,7 @@ void follow_tick(int ms)
         if (state.right > PWM_MAX) state.right = PWM_MAX;
 
         /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转） */
-        if ((m & 0x03U) == 0x03U) {          /* X1X2 同时亮 → 按 X1 处理 */
-            if (state.ext_side != -1) {
-                state.ext_side = -1;
-                state.ext_since = now;
-            }
-        }
-        else if ((m & 0xC0U) == 0xC0U) {     /* X7X8 同时亮 → 按 X8 处理 */
-            if (state.ext_side != 1) {
-                state.ext_side = 1;
-                state.ext_since = now;
-            }
-        }
-        else if (m & 0x01U) {
+        if (m & 0x01U) {
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
@@ -404,43 +344,26 @@ void follow_tick(int ms)
                 state.ext_since = now;
             }
         }
-
         else {
             state.ext_side = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
         }
 
-        /* 检测到 X1/X8/X2/X7：写入草稿；更高优先级的可以【覆盖】已有草稿
-         * 优先级：X1/X8（原地转）> X2/X7（单轮转） */
-        if (state.ext_side != 0) {
-            int new_prio = (state.ext_side == -1 || state.ext_side == 1) ? 2 : 1;
-            int cur_prio = (state.rev_side == 1 || state.rev_side == -1) ? 2 : 1;
-
-            if (state.rev_pending == 0 || new_prio > cur_prio) {
+        /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
+        if (state.ext_side != 0 && state.rev_pending == 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
-            state.rev_at = now;              /* 覆盖时重新计时 */
+            state.rev_at = now;
 
-            if (state.ext_side == -1) {          /* X1 → 左轮反转 -300 */
+            if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
                 state.rev_left = -300;
                 state.rev_right = 300;
                 state.rev_side = 1;
             }
-            else if (state.ext_side == 1) {      /* X8 → 右轮反转 -300 */
+            else {                               /* X8 → 右轮反转，原地右转 */
                 state.rev_left = 300;
                 state.rev_right = -300;
                 state.rev_side = -1;
-            }
-            else if (state.ext_side == -2) {     /* X2 → 左轮 0 / 右轮 220 */
-                state.rev_left = 110;
-                state.rev_right = 220;
-                state.rev_side = 2;
-            }
-            else {                               /* X7 → 左轮 220 / 右轮 0 */
-                state.rev_left = 220;
-                state.rev_right = 110;
-                state.rev_side = -2;
-            }
             }
         }
     }
