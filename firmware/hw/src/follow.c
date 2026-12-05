@@ -240,21 +240,30 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 转向量由【最外侧亮起的那一路】决定（多路同时亮时取最外）：
-     *   X4/X5 → 0，X3/X6 → 20，X2/X7 → 50，X1/X8 → 110
-     * 这样 X5X6X7X8 一起亮时会按 X8 给 110，左右轮 370/150，差速 220 */
+    /* 逐路累加（只做加法）：
+     *   X1 +80、X2 +50、X3 +20、X4 +110
+     *   X8 +80、X7 +50、X6 +20、X5 +110
+     * 左侧（X1~X4）累加成 left_sum，右侧（X5~X8）累加成 right_sum，
+     * steer = right_sum - left_sum（正 = 往右）。
+     * 居中时 X4 与 X5 各 +110 正好抵消 → 差速 0。 */
     {
-        static const int k_level[8] = { 110, 50, 20, 0, 0, 20, 50, 110 };
-        int level = 0;
+        static const int k_inc[8] = { 80, 50, 20, 110, 110, 20, 50, 80 };
+        int left_sum = 0;
+        int right_sum = 0;
         int i2;
 
-        for (i2 = 0; i2 < 8; i2++) {
-            if ((m & (1u << i2)) && k_level[i2] > level) {
-                level = k_level[i2];
+        for (i2 = 0; i2 < 4; i2++) {
+            if (m & (1u << i2)) {
+                left_sum += k_inc[i2];
+            }
+        }
+        for (i2 = 4; i2 < 8; i2++) {
+            if (m & (1u << i2)) {
+                right_sum += k_inc[i2];
             }
         }
 
-        steer = level;
+        steer = right_sum - left_sum;   /* 纯加法：右侧多就往右，左侧多就往左 */
     }
 
     if (steer == 0) {
@@ -264,8 +273,7 @@ void follow_tick(int ms)
         return;
     }
 
-    state.last_dir = pos < 0 ? -1 : 1;
-    steer *= state.last_dir;
+    state.last_dir = (steer > 0) ? 1 : -1;
     state.left = STRAIGHT_PWM + steer;
     state.right = STRAIGHT_PWM - steer;
     drive(state.left, state.right, SLEW_NORMAL);
