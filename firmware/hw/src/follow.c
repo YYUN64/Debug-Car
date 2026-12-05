@@ -297,7 +297,7 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 0, 200, 100, 90, 90, 100, 200, 0 };
+        static const int k_inc[8] = { 0, 0, 50, 90, 90, 50, 0, 0 };
         int lsum = 70;
         int rsum = 70;
         int i2;
@@ -369,11 +369,16 @@ void follow_tick(int ms)
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
         }
 
-        /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
-        if (state.ext_side != 0 && state.rev_pending == 0) {
+        /* 检测到 X1/X8/X2/X7：写入草稿；更高优先级的可以【覆盖】已有草稿
+         * 优先级：X1/X8（原地转）> X2/X7（单轮转） */
+        if (state.ext_side != 0) {
+            int new_prio = (state.ext_side == -1 || state.ext_side == 1) ? 2 : 1;
+            int cur_prio = (state.rev_side == 1 || state.rev_side == -1) ? 2 : 1;
+
+            if (state.rev_pending == 0 || new_prio > cur_prio) {
             state.rev_pending = 1;
             state.rev_discard = 0;
-            state.rev_at = now;
+            state.rev_at = now;              /* 覆盖时重新计时 */
 
             if (state.ext_side == -1) {          /* X1 → 左轮反转 -300 */
                 state.rev_left = -300;
@@ -394,6 +399,7 @@ void follow_tick(int ms)
                 state.rev_left = 220;
                 state.rev_right = 0;
                 state.rev_side = -2;
+            }
             }
         }
     }
