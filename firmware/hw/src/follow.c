@@ -261,8 +261,8 @@ void follow_tick(int ms)
             }
         }
 
-        /* 两侧相等（没有偏向信息）：速度保持不变，不重新赋值 */
-        if (lsum == rsum) {
+        /* X1 与 X8 状态相同（都在或都不在）→ 对称，速度保持不变 */
+        if (((m & 0x01U) != 0U) == ((m & 0x80U) != 0U)) {
             if (state.left == 0 && state.right == 0) {
                 state.left = STRAIGHT_PWM;
                 state.right = STRAIGHT_PWM;
