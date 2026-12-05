@@ -177,6 +177,12 @@ void follow_tick(int ms)
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         unsigned watch;
 
+        /* X3 和 X6 同时亮 → 也退出反转 */
+        if ((rm & 0x24U) == 0x24U) {
+            state.rev_until = 0;
+            goto rev_done;
+        }
+
         switch (state.rev_side) {
         case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
         case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
@@ -192,6 +198,7 @@ void follow_tick(int ms)
         }
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
+        rev_done: ;
     }
 
     m = (unsigned)track_mask() & 0xFFU;
