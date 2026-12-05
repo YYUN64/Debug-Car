@@ -174,8 +174,16 @@ void follow_tick(int ms)
     /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int done = (state.rev_side > 0) ? (rm & 0x10U)   /* X5 */
-                                        : (rm & 0x08U);  /* X4 */
+        unsigned watch;
+
+        switch (state.rev_side) {
+        case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
+        case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
+        case  2: watch = (rm & 0x08U); break;   /* X2 触发 → X4 亮退出 */
+        default: watch = (rm & 0x04U); break;   /* X7 触发 → X3 亮退出 */
+        }
+
+        int done = (int)watch;
 
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
@@ -289,7 +297,7 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
+        static const int k_inc[8] = { 0, 200, 100, 90, 90, 100, 200, 0 };
         int lsum = 70;
         int rsum = 70;
         int i2;
@@ -344,6 +352,18 @@ void follow_tick(int ms)
                 state.ext_since = now;
             }
         }
+        else if (m & 0x02U) {          /* X2：弱一级的反转 */
+            if (state.ext_side != -2) {
+                state.ext_side = -2;
+                state.ext_since = now;
+            }
+        }
+        else if (m & 0x40U) {          /* X7：弱一级的反转 */
+            if (state.ext_side != 2) {
+                state.ext_side = 2;
+                state.ext_since = now;
+            }
+        }
         else {
             state.ext_side = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
@@ -355,15 +375,25 @@ void follow_tick(int ms)
             state.rev_discard = 0;
             state.rev_at = now;
 
-            if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
+            if (state.ext_side == -1) {          /* X1 → 左轮反转 -300 */
                 state.rev_left = -300;
                 state.rev_right = 300;
                 state.rev_side = 1;
             }
-            else {                               /* X8 → 右轮反转，原地右转 */
+            else if (state.ext_side == 1) {      /* X8 → 右轮反转 -300 */
                 state.rev_left = 300;
                 state.rev_right = -300;
                 state.rev_side = -1;
+            }
+            else if (state.ext_side == -2) {     /* X2 → 左轮反转 -200 */
+                state.rev_left = -200;
+                state.rev_right = 200;
+                state.rev_side = 2;
+            }
+            else {                               /* X7 → 右轮反转 -200 */
+                state.rev_left = 200;
+                state.rev_right = -200;
+                state.rev_side = -2;
             }
         }
     }
