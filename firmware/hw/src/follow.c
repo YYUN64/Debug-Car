@@ -242,7 +242,7 @@ void follow_tick(int ms)
     {
         static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
         int lsum = 70;
-        int rsum = 70;
+        int rsum = 0;
         int amount;
         int i2;
 
