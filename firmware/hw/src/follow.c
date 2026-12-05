@@ -24,6 +24,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 200,       /* 反转补丁保持时间 */
+    REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
     PWM_MAX = 860,
     STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
@@ -62,6 +63,8 @@ static struct {
     unsigned mask;
     int last_dir;
     uint32_t rev_until;      /* 反转保持到什么时候 */
+    uint32_t ext_since;      /* 最外侧开始亮的时刻 */
+    int ext_side;            /* +1 = X8，-1 = X1，0 = 无 */
     int rev_side;            /* +1 = 右轮反转，-1 = 左轮反转 */
     int steer_mag;      /* 转向量：只增不减（除非完全丢线才回落） */
     int previous_error, derivative, pd_valid;
@@ -261,8 +264,8 @@ void follow_tick(int ms)
             }
         }
 
-        /* X3 与 X5 同时亮 → 保持速度不变 */
-        if ((m & 0x14U) == 0x14U) {
+        /* X3 与 X6 同时亮 → 保持速度不变 */
+        if ((m & 0x24U) == 0x24U) {
             if (state.left == 0 && state.right == 0) {
                 state.left = STRAIGHT_PWM;
                 state.right = STRAIGHT_PWM;
@@ -277,14 +280,30 @@ void follow_tick(int ms)
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
 
-        /* 补丁：最外侧压线 → 对侧轮直接反转，原地急转 */
+        /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转） */
         if (m & 0x01U) {
-            state.right = -220;      /* 看到 X1（最左）→ 右轮反转 */
+            if (state.ext_side != -1) {
+                state.ext_side = -1;
+                state.ext_since = now;
+            }
+        }
+        else if (m & 0x80U) {
+            if (state.ext_side != 1) {
+                state.ext_side = 1;
+                state.ext_since = now;
+            }
+        }
+        else {
+            state.ext_side = 0;
+        }
+
+        if (state.ext_side == -1 && now - state.ext_since >= REV_DELAY_MS) {
+            state.right = -220;      /* X1 持续亮了 200ms → 右轮反转 */
             state.rev_side = 1;
             state.rev_until = now + REV_HOLD_MS;
         }
-        else if (m & 0x80U) {
-            state.left = -220;       /* 看到 X8（最右）→ 左轮反转 */
+        else if (state.ext_side == 1 && now - state.ext_since >= REV_DELAY_MS) {
+            state.left = -220;       /* X8 持续亮了 200ms → 左轮反转 */
             state.rev_side = -1;
             state.rev_until = now + REV_HOLD_MS;
         }
