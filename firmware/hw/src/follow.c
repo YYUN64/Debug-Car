@@ -282,6 +282,10 @@ void follow_tick(int ms)
                               ? STRAIGHT_PWM : state.right;
             state.x36_until = now + X36_HOLD_MS;
 
+            /* 跳过这次 X1/X8 的反转：清掉它的 200ms 计时 */
+            state.ext_side = 0;
+            state.rev_until = 0;
+
             drive(state.x36_left, state.x36_right, SLEW_NORMAL);
             return;
         }
