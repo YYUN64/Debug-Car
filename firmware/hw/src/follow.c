@@ -261,9 +261,18 @@ void follow_tick(int ms)
             }
         }
 
-        /* 反置：左边传感器亮 → 加右轮（往左转）；右边亮 → 加左轮 */
-        state.left = STRAIGHT_PWM + rsum;
-        state.right = STRAIGHT_PWM + lsum;
+        /* 两侧相等（没有偏向信息）：速度保持不变，不重新赋值 */
+        if (lsum == rsum) {
+            if (state.left == 0 && state.right == 0) {
+                state.left = STRAIGHT_PWM;
+                state.right = STRAIGHT_PWM;
+            }
+        }
+        else {
+            /* 反置：左边传感器亮 → 加右轮（往左转）；右边亮 → 加左轮 */
+            state.left = STRAIGHT_PWM + rsum;
+            state.right = STRAIGHT_PWM + lsum;
+        }
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
