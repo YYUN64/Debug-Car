@@ -138,35 +138,6 @@ int follow_left_pwm(void)  { return state.left; }
 int follow_mask(void)      { return (int)state.mask; }
 int follow_right_pwm(void) { return state.right; }
 
-static void search_line(uint32_t now)
-{
-    uint32_t age = now - state.lost_at;
-    uint32_t elapsed;
-    uint32_t leg;
-    int dir = state.search_dir;
-
-    if (state.last_dir != 0 && age < LOST_ARC_MS) {
-        {
-            int outer = STRAIGHT_PWM * ARC_SLOW_PCT / 100;
-
-            if (dir > 0) drive(outer, ARC_INNER_PWM, SLEW_TURN);
-            else         drive(ARC_INNER_PWM, outer, SLEW_TURN);
-        }
-        return;
-    }
-
-    elapsed = age - (state.last_dir != 0 ? LOST_ARC_MS : 0U);
-    leg = (elapsed + SCAN_HALF_MS) / (2U * SCAN_HALF_MS);
-    if (leg >= SCAN_LEGS) {
-        follow_stop();
-        return;
-    }
-
-    /* 先向记忆方向扫半程，再交替扫整程。 */
-    if (leg & 1U) dir = -dir;
-    drive(dir * SCAN_PWM, -dir * SCAN_PWM, SLEW_TURN);
-}
-
 void follow_tick(int ms)
 {
     uint32_t now;
@@ -209,28 +180,21 @@ void follow_tick(int ms)
         }
     }
 
-    if (count == 0 || state.searching) {
+    /* 看不到线：不做任何“找线”动作（不扫线、不反转），直接按上一次的方向
+     * 用最小差速继续走，等着重新看到线。 */
+    if (count == 0) {
+        state.searching = 0;
         state.pd_valid = 0;
+        state.reacquire = 0;
         state.cross_run = 0;
         state.cross_clear = 0;
-        if (!state.searching) {
-            state.searching = 1;
-            state.lost_at = now;
-            state.search_dir = state.last_dir < 0 ? -1 : 1;
-        }
 
-        if (count > 0 && count <= REACQUIRE_MAX_BLACK)
-            ++state.reacquire;
-        else
-            state.reacquire = 0;
-
-        if (state.reacquire < REACQUIRE_FRAMES) {
-            search_line(now);
-            return;
-        }
-        state.searching = 0;
-        state.reacquire = 0;
+        state.left = STRAIGHT_PWM;
+        state.right = STRAIGHT_PWM;
+        motor_set(state.left, state.right);
+        return;
     }
+    state.searching = 0;
 
     cross = count >= 5 && count < 8 && (m & 0x81U) == 0x81U;
     if (cross && !state.cross_latched) {
@@ -276,9 +240,9 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 偏离后按位置插值出转向量：半轮差 0 → 20 → 50 → 80 */
+    /* 偏离后按位置插值出转向量：半轮差 20 → 50 → 30 → 80 */
     {
-        static const int levels[] = { 0, 20, 50, 80 };
+        static const int levels[] = { 20, 70, 50, 200 };
 
         segment = clamp((offset - 10) / 20, 0, 2);
         steer = levels[segment] +
