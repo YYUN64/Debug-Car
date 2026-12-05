@@ -144,7 +144,7 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross, pos, offset, segment, steer;
+    int cross, pos, offset, steer;
 
     int i;
 
@@ -240,14 +240,28 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 偏离后按位置插值出转向量：半轮差 20 → 50 → 30 → 80 */
+    /* 转向量由【最外侧亮起的那一路】决定（多路同时亮时取最外）：
+     *   X4/X5 → 0，X3/X6 → 20，X2/X7 → 50，X1/X8 → 110
+     * 这样 X5X6X7X8 一起亮时会按 X8 给 110，左右轮 370/150，差速 220 */
     {
-        static const int levels[] = { 20, 70, 50, 200 };
+        static const int k_level[8] = { 110, 50, 20, 0, 0, 20, 50, 110 };
+        int level = 0;
+        int i2;
 
-        segment = clamp((offset - 10) / 20, 0, 2);
-        steer = levels[segment] +
-                (levels[segment + 1] - levels[segment]) *
-                (offset - (10 + 20 * segment)) / 20;
+        for (i2 = 0; i2 < 8; i2++) {
+            if ((m & (1u << i2)) && k_level[i2] > level) {
+                level = k_level[i2];
+            }
+        }
+
+        steer = level;
+    }
+
+    if (steer == 0) {
+        state.left = STRAIGHT_PWM;
+        state.right = STRAIGHT_PWM;
+        motor_set(state.left, state.right);
+        return;
     }
 
     state.last_dir = pos < 0 ? -1 : 1;
