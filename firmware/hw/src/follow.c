@@ -177,6 +177,20 @@ void follow_tick(int ms)
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         unsigned watch;
 
+        /* 正在执行 X2/X7 的反转时，若最外侧 X1/X8 亮起 → 升级为 ±300 分支 */
+        if (state.rev_side == 2 || state.rev_side == -2) {
+            if (rm & 0x01U) {
+                state.rev_left = -300;
+                state.rev_right = 300;
+                state.rev_side = 1;
+            }
+            else if (rm & 0x80U) {
+                state.rev_left = 300;
+                state.rev_right = -300;
+                state.rev_side = -1;
+            }
+        }
+
         switch (state.rev_side) {
         case  1: watch = (rm & 0x10U); break;   /* X1 触发 → X5 亮退出 */
         case -1: watch = (rm & 0x08U); break;   /* X8 触发 → X4 亮退出 */
