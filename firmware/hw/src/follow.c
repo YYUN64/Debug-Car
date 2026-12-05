@@ -15,11 +15,11 @@
 #include "hw.h"   /* millis / delay_ms */
 #include "regs.h" /* GPIOA */
 
-#define TRACK_BASE_SPEED      520     /* 直道基础速度（PWM 满量程 999）：160 太低，约等于 1V，电机转不动 */
+#define TRACK_BASE_SPEED      420     /* 直道基础速度（PWM 满量程 999）：160 太低，约等于 1V，电机转不动 */
 #define TRACK_MIN_SPEED       330     /* 满舵时的基础速度 */
-#define TRACK_KP              5       /* 位置项 */
-#define TRACK_KD              2       /* 微分项，抑制左右摆 */
-#define TRACK_DEADBAND        5       /* |pos| 小于这个值当正中 */
+#define TRACK_KP              2       /* 位置项：5 太大，8 路量化后每跳一格就猛打方向 → 摆头 */
+#define TRACK_KD              8       /* 微分项：加大阻尼，抑制震荡 */
+#define TRACK_DEADBAND        8       /* |pos| 小于这个值不修，避免微抖 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
 #define TRACK_SPEED_MAX       860     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
