@@ -90,9 +90,10 @@ static void beep(uint32_t duration)
 
 static void drive(int left, int right, int step)
 {
+    /* 左轮慢 4%：两轮都正转时才补，并且只补不改下限（原来只把左轮抬到 170，
+     * 造成左右不对称：往右拐时左轮被强行加速，出弯也走不直） */
     if (left > 0 && right > 0) {
         left += left * LEFT_TRIM_PCT / 100;
-        left = clamp(left, FORWARD_MIN_PWM, PWM_MAX);
     }
     left = clamp(left, -PWM_MAX, PWM_MAX);
     right = clamp(right, -PWM_MAX, PWM_MAX);
@@ -280,6 +281,10 @@ void follow_tick(int ms)
     } else {
         state.derivative = 0;
     }
+    if (blend > 0) {
+        state.derivative = 0;      /* 强弧阶段不用 D，出弯不残留过冲 */
+    }
+
     state.previous_error = error;
     state.pd_valid = 1;
 
