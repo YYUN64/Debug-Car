@@ -25,7 +25,7 @@ enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 200,       /* 反转补丁保持时间 */
     REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
-    X36_HOLD_MS = 300,       /* X3+X6 同时亮：速度保持 0.3s */
+    X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
