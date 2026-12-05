@@ -309,7 +309,7 @@ void follow_tick(int ms)
     {
         /* 每路独立增量（从左到右）：X1 +80、X2 +50、X3 +20、X4/X5 不变、
          * X6 +20、X7 +50、X8 +80；基准 110。多路一起亮就累加，不做图案匹配。 */
-        static const int k_inc[8] = { 80, 50, 20, 0, 0, 20, 50, 80 };
+        static const int k_inc[8] = { 80, 50, 20, 110, 110, 20, 50, 80 };
         int need = 110;
         int i2;
 
@@ -319,15 +319,20 @@ void follow_tick(int ms)
             }
         }
 
-        /* 只增不减：看到更深的就抬上去并保持，完全丢线才回落 */
+        /* 快速上升、缓慢回落：抬档立刻生效，回落每 5ms 最多 20
+         * （之前“只在丢线时回落”会卡在高位：居中时也一直给 240，右轮直接被压停） */
         if (need > state.steer_mag) {
             state.steer_mag = need;
         }
-        else if (m == 0U) {
+        else if (need < state.steer_mag) {
             state.steer_mag -= 20;
-            if (state.steer_mag < 110) {
-                state.steer_mag = 110;
+            if (state.steer_mag < need) {
+                state.steer_mag = need;
             }
+        }
+
+        if (state.steer_mag < 110) {
+            state.steer_mag = 110;
         }
 
         steer = dir * state.steer_mag;
