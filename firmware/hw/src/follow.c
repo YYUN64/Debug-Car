@@ -351,11 +351,12 @@ void follow_tick(int ms)
 
         state.turn_mask = m;
         state.turn_dir = (m & 0x0FU) ? -1 : 1;
-        state.turn_outer = forward_arc ? STRAIGHT_PWM : 220;
-        state.turn_inner = forward_arc ? 110 : (pair ? -TURN_PAIR_PWM : -220);
+        state.turn_outer = forward_arc ? STRAIGHT_PWM : 360;   /* 外轮 360：加速 */
+        state.turn_inner = forward_arc ? 110 : 0;              /* 内轮 0：停住 */
         state.turn_started_at = now;
         state.turn_hold_ms = pair ? TURN_PAIR_HOLD_MS : TURN_HOLD_MS;
-        state.turn_kick_pending = pair;
+        state.turn_kick_pending = 0;                           /* 不再反转，无需起转 */
+        (void)pair;
         state.last_dir = state.turn_dir;
         state.pd_valid = 0;
         state.cross_run = 0;
