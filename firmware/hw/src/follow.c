@@ -307,29 +307,26 @@ void follow_tick(int ms)
      *   X4/X5 → 110，X3/X6 → 130（+20），X2/X7 → 160（+50），X1/X8 → 190（+80）
      */
     {
-        int need = 0;
+        /* 每路独立增量（从左到右）：X1 +80、X2 +50、X3 +20、X4/X5 不变、
+         * X6 +20、X7 +50、X8 +80；基准 110。多路一起亮就累加，不做图案匹配。 */
+        static const int k_inc[8] = { 80, 50, 20, 0, 0, 20, 50, 80 };
+        int need = 110;
+        int i2;
 
-        if (m & 0x81U) {
-            need = 190;                /* X1 或 X8 */
-        }
-        else if (m & 0x42U) {
-            need = 160;                /* X2 或 X7 */
-        }
-        else if (m & 0x24U) {
-            need = 130;                /* X3 或 X6 */
-        }
-        else if (m & 0x18U) {
-            need = 110;                /* X4 或 X5 */
+        for (i2 = 0; i2 < 8; i2++) {
+            if (m & (1u << i2)) {
+                need += k_inc[i2];
+            }
         }
 
-        /* 只增不减：看到更靠外就抬上去，保持住，不会因为线回到中间就掉下来 */
+        /* 只增不减：看到更深的就抬上去并保持，完全丢线才回落 */
         if (need > state.steer_mag) {
             state.steer_mag = need;
         }
         else if (m == 0U) {
-            state.steer_mag -= 20;     /* 完全看不到了才回落 */
-            if (state.steer_mag < 0) {
-                state.steer_mag = 0;
+            state.steer_mag -= 20;
+            if (state.steer_mag < 110) {
+                state.steer_mag = 110;
             }
         }
 
