@@ -344,9 +344,9 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 0, 0, 50, 90, 90, 50, 0, 0 };
-        int lsum = 110;
-        int rsum = 110;
+        static const int k_inc[8] = { 0, 0, 80, 120, 120, 80, 0, 0 };
+        int lsum = 120;
+        int rsum = 120;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -363,6 +363,16 @@ void follow_tick(int ms)
         /* X3 与 X6 同时亮 → 锁住当前速度 0.3s（跨过 X1/X8 的转弯动作，
          * 避免被误判成十字） */
         if ((m & 0x24U) == 0x24U) {
+            /* X3+X6 的同时如果最外侧也亮 → 直接原地转（300/-300） */
+            if (m & 0x01U) {
+                drive(-300, 300, SLEW_NORMAL);
+                return;
+            }
+            if (m & 0x80U) {
+                drive(300, -300, SLEW_NORMAL);
+                return;
+            }
+
             state.x36_left = (state.left == 0 && state.right == 0)
                              ? STRAIGHT_PWM : state.left;
             state.x36_right = (state.left == 0 && state.right == 0)
