@@ -67,6 +67,7 @@ static struct {
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
+    int rev_discard;         /* 等待期间读到 X3==X6，到点后丢弃 */
     uint32_t rev_at;         /* 请求提交时刻 */
     int rev_left, rev_right; /* 提交时锁定的目标速度 */
     int x36_left, x36_right;
@@ -185,11 +186,18 @@ void follow_tick(int ms)
      *   · 其它             → 速度锁 220/220 等 */
     if (state.rev_pending) {
         if ((m & 0x24U) == 0x24U) {
-            state.rev_pending = 0;          /* 舍去 */
+            state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
         }
-        else if ((now - state.rev_at) >= REV_DELAY_MS) {
+
+        if ((now - state.rev_at) >= REV_DELAY_MS) {
             state.rev_pending = 0;
-            state.rev_until = now + REV_HOLD_MS;   /* 执行 */
+
+            if (state.rev_discard) {
+                state.rev_discard = 0;      /* 到点：丢弃，不执行 */
+            }
+            else {
+                state.rev_until = now + REV_HOLD_MS;   /* 到点：执行 */
+            }
         }
         else {
             drive(220, 220, SLEW_NORMAL);   /* 等待中：锁 220/220 */
@@ -336,6 +344,7 @@ void follow_tick(int ms)
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
         if (state.ext_side != 0 && state.rev_pending == 0) {
             state.rev_pending = 1;
+            state.rev_discard = 0;
             state.rev_at = now;
 
             if (state.ext_side == -1) {          /* X1 → 右轮反转 */
