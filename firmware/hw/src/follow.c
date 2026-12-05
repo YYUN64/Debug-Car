@@ -23,7 +23,8 @@
 
 /* 厂家查表控制（app_irtracking.c）：8 位图案 → 误差 -15..+15 → 差速
  * 官方约定 x=1 表示白底、x=0 表示黑线，误差正 = 线偏右 */
-#define TRACK_TABLE_K         22      /* 误差 → 差速（15×22=330，配合基速 420） */
+#define TRACK_TABLE_K         16      /* 误差 → 差速（15×16=240） */
+#define TRACK_ERR_MAX         10      /* 误差上限：大拐弯档（±15）太猛，压到 ±10 */
 #define TRACK_STEER_MAX       200     /* 差速上限 */
 #define TRACK_SPEED_MAX       860     /* 单轮上限 */
 #define TRACK_SLEW_STEP       40      /* 每 5ms 最多变化 40 */
@@ -422,8 +423,12 @@ void follow_tick(int ms) {
 	/* ---------- 正常循迹 ---------- */
 	{
 		int mm = track_mask();
+		int e = table_err(mm);
 
-		steer = table_err(mm) * TRACK_TABLE_K;   /* 厂家查表控制 */
+		if (e > TRACK_ERR_MAX)  e = TRACK_ERR_MAX;
+		if (e < -TRACK_ERR_MAX) e = -TRACK_ERR_MAX;
+
+		steer = e * TRACK_TABLE_K;   /* 厂家查表控制（误差已限幅） */
 	}
 	last_pos = pos;
 
