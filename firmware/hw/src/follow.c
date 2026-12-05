@@ -50,8 +50,8 @@ enum {
     I2C_FAIL_MS = 100,
 
     TURN_MIN_MS = 150,         /* 至少转这么久，避免刚触发就被中线打断 */
-    TURN_HOLD_MS = 1000,       /* X1/X8 单独：原地急转保持多久 */
-    TURN_PAIR_HOLD_MS = 1200,  /* X1X2 / X7X8：保持多久（可单独设） */
+    TURN_HOLD_MS = 600,       /* X1/X8 单独：原地急转保持多久 */
+    TURN_PAIR_HOLD_MS = 700,  /* X1X2 / X7X8：保持多久（可单独设） */
     TURN_PAIR_PWM = 180,       /* X1X2/X7X8 稳态反向 PWM（90 太小，转不动） */
     TURN_KICK_PWM = 500,       /* 起转脉冲：先给大占空比把轮子带动起来 */
     TURN_KICK_MS = 50,
@@ -80,6 +80,7 @@ static struct {
     unsigned turn_mask;
     int turn_outer, turn_inner, turn_dir, turn_kick_pending;
     int latch_active;
+    uint32_t turn_cool;      /* 转弯结束后冷却，期间不再触发特殊转弯 */
     uint32_t started_at, last_tick, lap_ms;
 } state;
 
@@ -255,8 +256,12 @@ void follow_tick(int ms)
         (void)track_mask();          /* 本拍读一次，锁存由 track.c 负责 */
         uint32_t held = now - state.turn_started_at;
 
-        if ((track_latch() & 0x18U) != 0U && held >= TURN_MIN_MS) {
-            state.turn_hold_ms = 0;          /* 锁存到过中线 → 转够了 */
+        /* 任何一路非最外侧的探头看到线 → 已经转出来了 */
+        if (held >= TURN_MIN_MS &&
+            ((track_latch() & 0x18U) != 0U ||
+             (track_latch() & 0x7EU) != 0U)) {
+            state.turn_hold_ms = 0;          /* 转出来了 */
+            state.turn_cool = now + 250U;
             track_latch_clear();
             state.turn_kick_pending = 0;
             state.pd_valid = 0;
@@ -360,7 +365,7 @@ void follow_tick(int ms)
      * X1X2/X7X8 ：外 220 / 内 -180（先 -500 起转 50ms）
      * X2X3/X6X7 ：外 260 / 内 110 边走边拐
      */
-    if (m != state.turn_mask &&
+    if ((int32_t)(now - state.turn_cool) >= 0 && m != state.turn_mask &&
         (m == 0x01U || m == 0x80U || m == 0x03U || m == 0xC0U ||
          m == 0x06U || m == 0x60U)) {
         int pair = (m == 0x03U || m == 0xC0U);
