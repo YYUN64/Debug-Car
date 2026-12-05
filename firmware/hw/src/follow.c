@@ -81,10 +81,6 @@ static int clamp(int value, int lo, int hi)
     return value;
 }
 
-static int magnitude(int value)
-{
-    return value < 0 ? -value : value;
-}
 
 static void beep(uint32_t duration)
 {
@@ -144,7 +140,7 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross, pos, steer;
+    int cross, steer;
 
     int i;
 
@@ -228,7 +224,6 @@ void follow_tick(int ms)
         return;
     }
 
-    pos = sum / count;
 
     /* 每一路独立加法（基准 110），方向由左右两侧谁更重决定：
      *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
