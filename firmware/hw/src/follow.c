@@ -57,6 +57,7 @@ enum {
 static struct {
     int running, finished;
     int left, right;
+    unsigned mask;
     int last_dir;
     int previous_error, derivative, pd_valid;
 
@@ -133,6 +134,7 @@ int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
 int follow_left_pwm(void)  { return state.left; }
+int follow_mask(void)      { return (int)state.mask; }
 int follow_right_pwm(void) { return state.right; }
 
 static void search_line(uint32_t now)
@@ -184,6 +186,7 @@ void follow_tick(int ms)
     state.last_tick = now;
 
     m = (unsigned)track_mask() & 0xFFU;
+    state.mask = m;
     if (!track_ok()) {
         state.pd_valid = 0;
         state.reacquire = 0;
@@ -285,13 +288,13 @@ void follow_tick(int ms)
         int sp_outer = 0;
         int sp_inner = 0;
 
-        if (m == 0x01U || m == 0x80U) {
-            sp_dir = (m == 0x01U) ? -1 : 1;
+        if ((m & 0x03U) == 0x01U || (m & 0xC0U) == 0x80U) {   /* X1 亮、X2 不亮 / 对称 */
+            sp_dir = ((m & 0x01U) != 0U) ? -1 : 1;
             sp_outer = 220;                  /* 外轮不加速，固定 220 */
             sp_inner = -220;                 /* 内轮反转 */
         }
-        else if (m == 0x03U || m == 0xC0U) {
-            sp_dir = (m == 0x03U) ? -1 : 1;
+        else if ((m & 0x07U) == 0x03U || (m & 0xE0U) == 0xC0U) {   /* X1X2 亮、X3 不亮 */
+            sp_dir = ((m & 0x01U) != 0U) ? -1 : 1;
             sp_outer = 220;                  /* 外轮固定 220 */
             sp_inner = -90;                  /* 内轮轻微反转 */
         }

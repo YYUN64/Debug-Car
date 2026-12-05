@@ -34,3 +34,4 @@ int  follow_finished(void) { return 0; }
 int  follow_lap_ms(void) { return 0; }
 int  follow_left_pwm(void) { return 0; }
 int  follow_right_pwm(void) { return 0; }
+int  follow_mask(void) { return 0; }
