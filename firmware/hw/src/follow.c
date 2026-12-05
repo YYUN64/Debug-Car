@@ -140,7 +140,7 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross, steer;
+    int cross;
 
     int i;
 
@@ -225,16 +225,16 @@ void follow_tick(int ms)
     }
 
 
-    /* 每一路独立加法（基准 110），方向由左右两侧谁更重决定：
+    /* 只做加法：基准 110 + 每一路增量，谁的增量大就给谁那一侧加速
      *   左侧 X1 +80、X2 +30、X3 +50、X4 +20
      *   右侧 X8 +80、X7 +30、X6 +50、X5 +20
-     * 左侧重 → 往左；右侧重 → 往右；两侧相等（居中）→ 差速 0。
-     * 大小 = 110 + 两侧累加之和，只加不减。
+     * 另一侧保持基速不变（不做任何减法）。
      */
     {
         static const int k_inc[8] = { 80, 30, 50, 20, 20, 50, 30, 80 };
         int lsum = 0;
         int rsum = 0;
+        int amount;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -248,21 +248,24 @@ void follow_tick(int ms)
             }
         }
 
-        if (lsum == 0 && rsum == 0) {
-            steer = 0;
+        amount = 110 + lsum + rsum;          /* 纯加法 */
+
+        if (rsum > lsum) {
+            state.left = STRAIGHT_PWM + amount;    /* 往右：左轮加速 */
+            state.right = STRAIGHT_PWM;            /* 右轮保持 */
         }
         else if (lsum > rsum) {
-            steer = -(110 + lsum + rsum);
-        }
-        else if (rsum > lsum) {
-            steer = 110 + lsum + rsum;
+            state.left = STRAIGHT_PWM;             /* 左轮保持 */
+            state.right = STRAIGHT_PWM + amount;   /* 往左：右轮加速 */
         }
         else {
-            steer = 0;                       /* 两侧一样重 = 居中 */
+            state.left = STRAIGHT_PWM;             /* 两侧相等：直行 */
+            state.right = STRAIGHT_PWM;
         }
+
+        if (state.left > PWM_MAX) state.left = PWM_MAX;
+        if (state.right > PWM_MAX) state.right = PWM_MAX;
     }
 
-    state.left = STRAIGHT_PWM + steer;
-    state.right = STRAIGHT_PWM - steer;
     drive(state.left, state.right, SLEW_NORMAL);
 }
