@@ -24,10 +24,10 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 200,      /* 最外侧亮起后延迟多久才反转 */
+    REV_DELAY_MS = 100,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
-    STRAIGHT_PWM = 110,      /* 基速 110（车主定）；转弯靠往上加 */
+    STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
     LEFT_TRIM_PCT = 4,       /* 实测左轮慢约 4%：两轮都正转时给左轮补上，否则直道会一直往左偏 */
 
@@ -289,19 +289,26 @@ void follow_tick(int ms)
      *   left = 110 + rsum，right = 110 + lsum
      */
     {
-        static const int k_inc[8] = { 110, 60, 80, 90, 90, 80, 60, 110 };
-        int lsum = 70;
-        int rsum = 70;
+        static const int k_inc[8] = { 0, 300, 120, 90, 90, 120, 300, 0 };
+        /* 此消彼长：亮起这一路时，从【本侧】轮速里减掉多少（默认 0 = 不启用）
+         * 例：X1 亮 → 右轮 +k_inc[0]，同时左轮 -k_dec[0] */
+        static const int k_dec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        int lsum = 90;
+        int rsum = 90;
+        int ldec = 0;
+        int rdec = 0;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
             if (m & (1u << i2)) {
                 lsum += k_inc[i2];
+                ldec += k_dec[i2];
             }
         }
         for (i2 = 4; i2 < 8; i2++) {
             if (m & (1u << i2)) {
                 rsum += k_inc[i2];
+                rdec += k_dec[i2];
             }
         }
 
@@ -323,9 +330,12 @@ void follow_tick(int ms)
             return;
         }
         else {
-            /* 反置：左边传感器亮 → 加右轮（往左转）；右边亮 → 加左轮 */
-            state.left = STRAIGHT_PWM + rsum;
-            state.right = STRAIGHT_PWM + lsum;
+            /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
+            state.left = STRAIGHT_PWM + rsum - ldec;
+            state.right = STRAIGHT_PWM + lsum - rdec;
+
+            if (state.left < 0)  state.left = 0;
+            if (state.right < 0) state.right = 0;
         }
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
