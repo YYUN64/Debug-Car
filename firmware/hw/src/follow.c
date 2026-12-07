@@ -55,7 +55,8 @@ enum {
     I2C_FAIL_MS = 100,
 
 
-    JUNCTION_MS = 220,       /* 上/下岛拐弯持续多久（300 太容易转过头出线） */
+    JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
+    JUNCTION_IN_MS = 300,    /* 上岛拐弯持续多久（比下岛长：要吃到斜边） */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
@@ -120,6 +121,7 @@ static struct {
     uint32_t exit_cool_until;     /* 出岛冷却到什么时候 */
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
+    int junction_ms;              /* 这次拐多久（上岛 / 下岛不同） */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
     int in_island;                /* 1 = 已经在岛上（上过岛才允许判下岛） */
 
@@ -393,8 +395,9 @@ void follow_tick(int ms)
                     state.up_seen = 0;
                     state.down_seen = 0;
                     state.junction_dir = 1;
+                    state.junction_ms = JUNCTION_IN_MS;
                     state.junction_start = now + ISLAND_DELAY_MS;
-                    state.junction_until = state.junction_start + JUNCTION_MS;
+                    state.junction_until = state.junction_start + state.junction_ms;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -410,8 +413,9 @@ void follow_tick(int ms)
                     state.up_seen = 0;
                     state.down_seen = 0;
                     state.junction_dir = 1;
+                    state.junction_ms = JUNCTION_MS;
                     state.junction_start = now + ISLAND_DELAY_MS;
-                    state.junction_until = state.junction_start + JUNCTION_MS;
+                    state.junction_until = state.junction_start + state.junction_ms;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
