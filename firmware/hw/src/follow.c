@@ -30,7 +30,7 @@ enum {
     REV_DELAY_MS = 70,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
-    STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
+    STRAIGHT_PWM = 250,      /* 直线基速（原 220，加 D 后小步提上来） */
     CROSS_PWM = 260,
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
@@ -61,6 +61,8 @@ enum {
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
+
+    KD_DAMP = 2,             /* 阻尼系数：位置变化越快，越提前压一点 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -500,6 +502,38 @@ void follow_tick(int ms)
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
+
+        /* ---------- 阻尼（补上原 PD 里的 D） ----------
+         * 位置量化是 20 一跳，微分必须先滤波，否则全是毛刺。
+         * 车往右偏（pos 变大）时，在查表差速之外再压一点右轮，
+         * 抑制直线上的蛇形；出直角弯后的残余偏角也靠它吃掉。
+         */
+        {
+            int pos = sum / count;
+            int damp;
+
+            if (!state.pd_valid) {
+                state.pd_valid = 1;
+                state.previous_error = pos;
+                state.derivative = 0;
+            }
+            else {
+                state.derivative = (state.derivative * 3
+                                    + (pos - state.previous_error)) / 4;
+                state.previous_error = pos;
+            }
+
+            damp = KD_DAMP * state.derivative;
+            if (damp > 60)  damp = 60;
+            if (damp < -60) damp = -60;
+
+            state.left += damp;
+            state.right -= damp;
+            if (state.left < 0)  state.left = 0;
+            if (state.right < 0) state.right = 0;
+            if (state.left > PWM_MAX)  state.left = PWM_MAX;
+            if (state.right > PWM_MAX) state.right = PWM_MAX;
+        }
 
         /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转）
          * 但"两条线"的图案不登记：中间亮 + 最外侧亮 + 相邻一路是白的，
