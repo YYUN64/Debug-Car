@@ -93,6 +93,7 @@ static struct {
 
     int cross_run, cross_latched, cross_clear, crosses;
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
+    unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
     uint32_t up_t, down_t;
     uint32_t seq_cool_until;
@@ -182,89 +183,13 @@ void follow_tick(int ms)
     state.last_tick = now;
 
 #if ISLAND_ENABLE
-    /* ---------- 岔口：按"新亮"的顺序判上岛 / 下岛 ----------
-     * 必须放在最前面：X8 一亮的同一拍，下面的反转状态机就会登记草稿，
-     * 一旦它接管，这一段就永远轮不到执行。
-     * 只认"新亮"（上升沿），所以直角弯里 3 路一起亮不会误判：
-     * 同一拍最多推进一格，第二拍没有新亮就不再推进。
-     */
+    /* 这里只负责留下"本拍新亮了哪些探头"，判定放到反转之后（反转优先）。 */
     {
         unsigned fm = (unsigned)track_mask() & 0xFFU;
-        unsigned fresh;
 
         state.mask = fm;
-        fresh = fm & ~state.prev_mask;
+        state.fresh = fm & ~state.prev_mask;
         state.prev_mask = fm;
-
-        if ((int32_t)(state.rev_until - now) > 0) {
-            state.up_state = 0;          /* 反转状态机在跑，顺序判据让路 */
-            state.down_state = 0;
-        }
-        else if ((int32_t)(state.seq_cool_until - now) > 0) {
-            state.up_state = 0;
-            state.down_state = 0;
-        }
-        else {
-            /* 上岛：X8 新亮 → X7 新亮 → X6 新亮 */
-            if (state.up_state == 0) {
-                if ((fresh & 0x80U) && (fm & 0x18U)) {
-                    state.up_state = 1; state.up_t = now;
-                }
-            }
-            else if (state.up_state == 1) {
-                if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
-            }
-            else if (state.up_state == 2) {
-                if (fresh & 0x20U) {
-                    state.up_state = 0;
-                    state.down_state = 0;
-                    state.junction_dir = 1;
-                    state.junction_until = now + JUNCTION_MS;
-                    state.seq_cool_until = now + SEQ_COOL_MS;
-                    state.rev_pending = 0;
-                    state.rev_until = 0;
-                    state.ext_side = 0;
-                }
-            }
-            if (state.up_state != 0 && (now - state.up_t) > SEQ_WINDOW_MS) {
-                state.up_state = 0;
-            }
-
-            /* 下岛：X1 新亮 → X2 新亮 → X3 新亮 */
-            if (state.down_state == 0) {
-                if ((fresh & 0x01U) && (fm & 0x18U)) {
-                    state.down_state = 1; state.down_t = now;
-                }
-            }
-            else if (state.down_state == 1) {
-                if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
-            }
-            else if (state.down_state == 2) {
-                if (fresh & 0x04U) {
-                    state.down_state = 0;
-                    state.up_state = 0;
-                    state.junction_dir = -1;
-                    state.junction_until = now + JUNCTION_MS;
-                    state.seq_cool_until = now + SEQ_COOL_MS;
-                    state.rev_pending = 0;
-                    state.rev_until = 0;
-                    state.ext_side = 0;
-                }
-            }
-            if (state.down_state != 0 && (now - state.down_t) > SEQ_WINDOW_MS) {
-                state.down_state = 0;
-            }
-        }
-
-        if ((int32_t)(state.junction_until - now) > 0) {
-            if (state.junction_dir > 0) {
-                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);   /* 右拐 */
-            }
-            else {
-                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);   /* 左拐 */
-            }
-            return;
-        }
     }
 #endif
 
@@ -300,14 +225,6 @@ void follow_tick(int ms)
             state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
         }
 
-        /* 顺序判据正在推进（X8→X7→X6）：先别反转，给它最多 250ms。
-         * 探头间距 20mm，车速下三步要 100ms 上下，70ms 的原延时不够。 */
-        if ((state.up_state != 0 || state.down_state != 0)
-            && (now - state.rev_at) < 250) {
-            drive(290, 290, SLEW_NORMAL);
-            return;
-        }
-
         if ((now - state.rev_at) >= REV_DELAY_MS) {
             state.rev_pending = 0;
 
@@ -323,6 +240,85 @@ void follow_tick(int ms)
             return;
         }
     }
+#if ISLAND_ENABLE
+    /* ---------- 岔口：按"新亮"的顺序判上岛 / 下岛（反转优先，这里放后面） ----------
+     * 只认"新亮"（上升沿），同一拍最多推进一格，直角弯的"一起亮"不会连跳；
+     * 起点还要满足"两条线"（中间亮 + 外侧亮），直角弯是单条黑块，不满足。
+     */
+    {
+        unsigned fm = state.mask;
+        unsigned fresh = state.fresh;
+
+        if ((int32_t)(state.rev_until - now) > 0) {
+            state.up_state = 0;          /* 反转正在执行，顺序判据让路 */
+            state.down_state = 0;
+        }
+        else if ((int32_t)(state.seq_cool_until - now) > 0) {
+            state.up_state = 0;
+            state.down_state = 0;
+        }
+        else {
+            if (state.up_state == 0) {
+                if ((fresh & 0x80U) && (fm & 0x18U) && !(fm & 0x20U)) {
+                    state.up_state = 1; state.up_t = now;
+                }
+            }
+            else if (state.up_state == 1) {
+                if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
+            }
+            else if (state.up_state == 2) {
+                if (fresh & 0x20U) {
+                    state.up_state = 0;
+                    state.down_state = 0;
+                    state.junction_dir = 1;
+                    state.junction_until = now + JUNCTION_MS;
+                    state.seq_cool_until = now + SEQ_COOL_MS;
+                    state.rev_pending = 0;
+                    state.rev_until = 0;
+                    state.ext_side = 0;
+                }
+            }
+            if (state.up_state != 0 && (now - state.up_t) > SEQ_WINDOW_MS) {
+                state.up_state = 0;
+            }
+
+            if (state.down_state == 0) {
+                if ((fresh & 0x01U) && (fm & 0x18U) && !(fm & 0x04U)) {
+                    state.down_state = 1; state.down_t = now;
+                }
+            }
+            else if (state.down_state == 1) {
+                if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
+            }
+            else if (state.down_state == 2) {
+                if (fresh & 0x04U) {
+                    state.down_state = 0;
+                    state.up_state = 0;
+                    state.junction_dir = -1;
+                    state.junction_until = now + JUNCTION_MS;
+                    state.seq_cool_until = now + SEQ_COOL_MS;
+                    state.rev_pending = 0;
+                    state.rev_until = 0;
+                    state.ext_side = 0;
+                }
+            }
+            if (state.down_state != 0 && (now - state.down_t) > SEQ_WINDOW_MS) {
+                state.down_state = 0;
+            }
+        }
+
+        if ((int32_t)(state.junction_until - now) > 0) {
+            if (state.junction_dir > 0) {
+                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);   /* 右拐 */
+            }
+            else {
+                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);   /* 左拐 */
+            }
+            return;
+        }
+    }
+#endif
+
     if (!track_ok()) {
         state.pd_valid = 0;
         state.reacquire = 0;
@@ -495,8 +491,15 @@ void follow_tick(int ms)
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
 
-        /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转） */
-        if (m & 0x01U) {
+        /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转）
+         * 但"两条线"的图案不登记：中间亮 + 最外侧亮 + 相邻一路是白的，
+         * 这是岛口（主线 + 斜边），不是直角弯（直角是连成一片的黑块）。 */
+        if ((m & 0x18U) != 0U
+            && (((m & 0x80U) && !(m & 0x20U))
+                || ((m & 0x01U) && !(m & 0x04U)))) {
+            state.ext_side = 0;
+        }
+        else if (m & 0x01U) {
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
