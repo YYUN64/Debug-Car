@@ -110,6 +110,7 @@ static struct {
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
+    int in_island;                /* 1 = 已经在岛上（上过岛才允许判下岛） */
 
 
     uint32_t started_at, last_tick, lap_ms;
@@ -283,6 +284,7 @@ void follow_tick(int ms)
                 if (fresh & 0x20U) {
                     state.up_state = 0;
                     state.down_state = 0;
+                    state.in_island = 1;     /* 上去了 */
                     state.junction_dir = 1;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
@@ -296,8 +298,10 @@ void follow_tick(int ms)
                 state.up_state = 0;
             }
 
+            /* 只有真的上过岛才允许判下岛：直角弯口 X1~X5 同时亮时，
+             * X1/X2/X3 会同一拍新亮，会把普通弯误判成"下岛"并抢走左转。 */
             if (state.down_state == 0) {
-                if ((fresh & 0x01U) && (fm & 0x18U)) {
+                if (state.in_island && (fresh & 0x01U) && (fm & 0x18U)) {
                     state.down_state = 1; state.down_t = now;
                 }
             }
@@ -308,6 +312,7 @@ void follow_tick(int ms)
                 if (fresh & 0x04U) {
                     state.down_state = 0;
                     state.up_state = 0;
+                    state.in_island = 0;     /* 下来了 */
                     /* 出岛也是右拐：绕一圈回来时主线在右侧，
                      * 左拐等于朝没有线的一侧打（实测直接冲出赛道）。 */
                     state.junction_dir = 1;
