@@ -24,10 +24,21 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 70,      /* 最外侧亮起后延迟多久才反转 */
+    REV_DELAY_MS = 40,     /* 最外侧亮起后要持续多久才反转（太短会误判成弯道） */
+    REV_PWM = 300,         /* 反转时的力度（原来 370，降下来少甩尾） */
+
+    /* 速度规划：看“最外侧亮到第几路”决定基速，越靠外越慢。
+     * 直线 500，进弯前按 X2/X7 提前降到 260，X1/X8 降到 210。 */
+    SPEED_FAST = 500,
+    SPEED_X3 = 380,
+    SPEED_X2 = 260,
+    SPEED_X1 = 210,
+    BASE_UP = 8,           /* 每 5ms 允许加速多少（0.2s 从 210 到 500） */
+    BASE_DOWN = 20,        /* 每 5ms 允许减速多少（进弯要来得及） */
+    SLOW_CONFIRM = 2,      /* 连续几拍都该减速才真减，防止直线轻微偏一下就掉速 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
-    STRAIGHT_PWM = 220,      /* 基速 110（车主定）；转弯靠往上加 */
+    STRAIGHT_PWM = 310,      /* 基速 110（车主定）；转弯靠往上加 */
     CROSS_PWM = 260,
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
@@ -63,6 +74,8 @@ static struct {
     unsigned mask;
     int last_dir;
     int curve_mode;      /* 1 = 弯道模式（多边形/缓弯） */
+    int base_pwm;        /* 当前基速（按探头位置实时升降） */
+    int slow_cnt;        /* 连续几拍在请求减速 */
     int curve_in_cnt, curve_out_cnt;
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
@@ -130,6 +143,7 @@ void follow_start(void)
     state.last_tick = state.started_at - PERIOD_MS;
     state.running = 1;
     state.steer_mag = 0;
+    state.base_pwm = SPEED_X1;      /* 起步先慢，靠斜坡加上去 */
 }
 
 void follow_stop(void)
@@ -209,7 +223,9 @@ void follow_tick(int ms)
             }
         }
         else {
-            drive(290, 290, SLEW_NORMAL);   /* 等待中：锁 220/220 */
+            /* 等待执行反转的这 40ms：要慢，不能还按 450 直冲，
+             * 否则车会先多跑几厘米才转，等于把“出去”放大。 */
+            drive(180, 180, SLEW_NORMAL);
             return;
         }
     }
@@ -326,17 +342,17 @@ void follow_tick(int ms)
      */
     {
         /* 直道参数 */
-        static const int k_inc[8]     = { 0, 120, 60, 90, 90, 60, 120, 0 };
+        static const int k_inc[8]     = { 0, 120, 60, 110, 110, 60, 120, 0 };
         static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
         static const int k_inc_curve[8] = { 0, 180, 120, 120, 120, 120, 180, 0 };
-        static const int k_dec_curve[8] = { 0, 80, 100, 40, 40, 100, 80, 0 };
+        static const int k_dec_curve[8] = { 0, 80, 110, 40, 40, 110, 80, 0 };
         const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
         const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
-        int lsum = 90;
-        int rsum = 90;
-        int ldec = 0;
-        int rdec = 0;
+        int lsum = 80;
+        int rsum = 80;
+        int ldec = -10;
+        int rdec = -10;
         int i2;
 
         for (i2 = 0; i2 < 4; i2++) {
@@ -370,9 +386,39 @@ void follow_tick(int ms)
             return;
         }
         else {
+            /* 速度规划：看最外侧亮到第几路决定基速。
+             * 只有中间两路亮 = 直线，给最快的 500；
+             * X3/X6 亮 380，X2/X7 亮 260，最外侧 X1/X8 亮 210。
+             * 降速比升速快（20 vs 8），且要连续两拍才真减，
+             * 避免直线轻微偏一下就掉速。 */
+            {
+                int want;
+
+                if (m & 0x81U)      want = SPEED_X1;
+                else if (m & 0x42U) want = SPEED_X2;
+                else if (m & 0x24U) want = SPEED_X3;
+                else                want = SPEED_FAST;
+
+                if (want < state.base_pwm) {
+                    if (state.slow_cnt < SLOW_CONFIRM) state.slow_cnt++;
+                }
+                else {
+                    state.slow_cnt = 0;
+                }
+
+                if (state.slow_cnt >= SLOW_CONFIRM) {
+                    state.base_pwm -= BASE_DOWN;
+                    if (state.base_pwm < want) state.base_pwm = want;
+                }
+                else if (want > state.base_pwm) {
+                    state.base_pwm += BASE_UP;
+                    if (state.base_pwm > want) state.base_pwm = want;
+                }
+            }
+
             /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
             {
-                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
+                int base = state.base_pwm;
 
                 state.left = base + rsum - ldec;
                 state.right = base + lsum - rdec;
@@ -410,13 +456,13 @@ void follow_tick(int ms)
             state.rev_at = now;
 
             if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
-                state.rev_left = -300;
-                state.rev_right = 300;
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
                 state.rev_side = 1;
             }
             else {                               /* X8 → 右轮反转，原地右转 */
-                state.rev_left = 300;
-                state.rev_right = -300;
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
                 state.rev_side = -1;
             }
         }
