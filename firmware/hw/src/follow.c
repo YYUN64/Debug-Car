@@ -107,6 +107,7 @@ static struct {
     int islands_up;                      /* 已经上过几个岛 */
     int x27_run;                         /* X2+X7 连续帧数（去抖） */
     int at_cross;                        /* 1 = 确认压在十字上 */
+    uint32_t cross_at;                   /* 最近一次确认十字的时刻 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
@@ -244,6 +245,9 @@ void follow_tick(int ms)
         state.x27_run = 0;
     }
     state.at_cross = (state.x27_run >= 3) ? 1 : 0;
+    if (state.at_cross) {
+        state.cross_at = now;
+    }
 
     /* 草稿等待期：每拍都看灰度
      *   · 期间读到 X3==X6  → 舍去草稿
@@ -279,7 +283,14 @@ void follow_tick(int ms)
         unsigned fm = state.mask;
         unsigned fresh = state.fresh;
 
-        if ((int32_t)(state.rev_until - now) > 0) {
+        if (state.at_cross
+            || (int32_t)(state.cross_at + 300 - now) > 0) {
+            /* 十字的宽黑带扫过探头时，会伪装成 X8→X7→X6 的顺序，
+             * 从而误触发上岛；过十字后 300ms 内也不认。 */
+            state.up_state = 0;
+            state.down_state = 0;
+        }
+        else if ((int32_t)(state.rev_until - now) > 0) {
             state.up_state = 0;          /* 反转正在执行，顺序判据让路 */
             state.down_state = 0;
         }
