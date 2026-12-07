@@ -108,6 +108,8 @@ static struct {
     int x27_run;                         /* X2+X7 连续帧数（去抖） */
     int at_cross;                        /* 1 = 确认压在十字上 */
     uint32_t cross_at;                   /* 最近一次确认十字的时刻 */
+    int cross_lock;                      /* 1 = 十字锁：看到 X2+X7 一帧就上锁 */
+    int narrow_run;                      /* 连续窄线帧数，够了才解锁 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
@@ -244,6 +246,40 @@ void follow_tick(int ms)
         state.cross_at = now;
     }
 
+    /* 十字锁：单帧看到 X2+X7 就上锁（不等 3 帧，斜过也能抓住），
+     * 解锁条件改成"连续 5 帧窄线（<=2 路）"。
+     * 上锁时立刻撤销还没开始执行的岛拐弯——这是"过十字仍右拐"的根因。 */
+    {
+        int rc0 = 0;
+        int kk;
+
+        for (kk = 0; kk < 8; kk++) {
+            if (m & (1u << kk)) rc0++;
+        }
+
+        if ((m & 0x42U) == 0x42U) {
+            state.cross_lock = 1;
+            state.narrow_run = 0;
+            state.up_state = 0;
+            state.down_state = 0;
+            if ((int32_t)(state.junction_start - now) > 0) {
+                state.junction_until = 0;
+                state.junction_start = 0;
+            }
+        }
+        else if (state.cross_lock) {
+            if (rc0 <= 2) {
+                if (state.narrow_run < 5) state.narrow_run++;
+            }
+            else {
+                state.narrow_run = 0;
+            }
+            if (state.narrow_run >= 5) {
+                state.cross_lock = 0;
+            }
+        }
+    }
+
     /* 草稿等待期：每拍都看灰度
      *   · 期间读到 X3==X6  → 舍去草稿
      *   · 满 200ms        → 执行草稿
@@ -284,8 +320,7 @@ void follow_tick(int ms)
             if (fm & (1u << kb)) rc++;
         }
 
-        if (state.at_cross
-            || (int32_t)(state.cross_at + 300 - now) > 0) {
+        if (state.cross_lock) {
             /* 十字的宽黑带扫过探头时，会伪装成 X8→X7→X6 的顺序，
              * 从而误触发上岛；过十字后 300ms 内也不认。 */
             state.up_state = 0;
