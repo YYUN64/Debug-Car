@@ -57,7 +57,7 @@ enum {
 
     JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
-    SEQ_WINDOW_MS = 250,     /* 三步必须在这么短时间内走完 */
+    SEQ_WINDOW_MS = 400,     /* 三步必须在这么短时间内走完（高速下一路约 50ms） */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
@@ -276,10 +276,10 @@ void follow_tick(int ms)
                     state.up_state = 1; state.up_t = now;
                 }
             }
-            else if (state.up_state == 1) {
+            if (state.up_state == 1) {
                 if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
             }
-            else if (state.up_state == 2) {
+            if (state.up_state == 2) {
                 if (fresh & 0x20U) {
                     state.up_state = 0;
                     state.down_state = 0;
@@ -297,14 +297,14 @@ void follow_tick(int ms)
             }
 
             if (state.down_state == 0) {
-                if ((fresh & 0x01U) && (fm & 0x18U) && !(fm & 0x04U)) {
+                if ((fresh & 0x01U) && (fm & 0x18U)) {
                     state.down_state = 1; state.down_t = now;
                 }
             }
-            else if (state.down_state == 1) {
+            if (state.down_state == 1) {
                 if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
             }
-            else if (state.down_state == 2) {
+            if (state.down_state == 2) {
                 if (fresh & 0x04U) {
                     state.down_state = 0;
                     state.up_state = 0;
