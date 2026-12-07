@@ -24,13 +24,11 @@
 #define TICK_MS        50      /* 控制 + 上报周期 */
 #define CMD_TIMEOUT_MS 60000   /* 多久没收到指令就停车 */
 #define LINE_MAX       64
-#define PWM_MAX        860
 
 static struct {
 	int setpoint;      /* 目标 ticks/50ms */
 	int armed;         /* 收到 SET 才置 1 */
 	int last_left;
-	int last_right;
 	uint32_t last_tick;
 	uint32_t last_cmd;
 	int sp_min, sp_max;   /* SETPOINT 的护栏（工具那边也是 0<v<=500） */
@@ -211,7 +209,6 @@ static void handle_line(char *s) {
 				tn.armed = 1;
 				speed_reset();
 				tn.last_left = encoder_left();
-				tn.last_right = encoder_right();
 				uart_puts("# ARMED\r\n");
 			}
 			speed_set_gains(kp, ki, kd);
@@ -284,7 +281,6 @@ void tune_init(void) {
 	for (i = 0; i < LINE_MAX; i++) tn.line[i] = '\0';
 
 	tn.last_left = encoder_left();
-	tn.last_right = encoder_right();
 	speed_set_gains(2000, 100, 50);   /* 初值：P=2.0 I=0.1 D=0.05 */
 	speed_reset();
 }
@@ -316,7 +312,6 @@ void tune_tick(void) {
 	/* 本周期编码器增量 */
 	ticks = encoder_left() - tn.last_left;
 	tn.last_left = encoder_left();
-	tn.last_right = encoder_right();
 
 	if (tn.armed) {
 		out = speed_pid(tn.setpoint, ticks);

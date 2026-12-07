@@ -32,8 +32,6 @@ enum {
     STRAIGHT_PWM = 250,      /* 直线基速（原 220，加 D 后小步提上来） */
     CROSS_PWM = 380,          /* 过十字/宽线：直线段，确认安全，可以快 */
 
-    FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
-    KD = 2,
 
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
@@ -70,7 +68,6 @@ static struct {
     int curve_mode;      /* 1 = 弯道模式（多边形/缓弯） */
     int curve_in_cnt, curve_out_cnt;
     uint32_t rev_until;      /* 反转保持到什么时候 */
-    uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
     int rev_discard;         /* 等待期间读到 X3==X6，到点后丢弃 */
@@ -154,9 +151,6 @@ void follow_stop(void)
 int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
-int follow_left_pwm(void)  { return state.left; }
-int follow_mask(void)      { return (int)state.mask; }
-int follow_right_pwm(void) { return state.right; }
 
 void follow_tick(int ms)
 {
@@ -548,13 +542,11 @@ void follow_tick(int ms)
         else if (m & 0x01U) {
             if (state.ext_side != -1) {
                 state.ext_side = -1;
-                state.ext_since = now;
             }
         }
         else if (m & 0x80U) {
             if (state.ext_side != 1) {
                 state.ext_side = 1;
-                state.ext_since = now;
             }
         }
         else {

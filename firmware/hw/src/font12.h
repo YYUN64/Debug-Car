@@ -7,7 +7,6 @@
 
 #include <stdint.h>
 
-#define FONT_ASCII_FIRST  32
 #define FONT_ASCII_COUNT  95
 #define FONT_CJK_COUNT    63
 

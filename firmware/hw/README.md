@@ -90,7 +90,7 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 | 第 2d 状态显示 | ✅ | `build_led()` 第 4 行写 `LED1 亮 LED2 灭`，`menu_tick` 状态变即置脏 |
 
 `hw.h` 里定好的接口：`hw_init()`、`delay_ms()`、`millis()`、`led1_set()`、
-`led2_set()`、`keys_scan()`、`key1_pressed()`（PB1 的调试用单键读取）。
+`led2_set()`、`keys_scan()`。
 
 ## 文件
 
@@ -99,15 +99,15 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 | `Makefile` | `arm-none-eabi-gcc` 构建、`objcopy` 出 hex/bin、`st-flash` 烧录 |
 | `linker.ld` | 64 KB Flash / 20 KB RAM；中断向量表放 Flash 最前面 |
 | `src/startup.c` | 复位处理：把 `.data` 从 Flash 搬到 RAM、`.bss` 清零、跳 `main`；向量表 |
-| `src/regs.h` | RCC / GPIO / I2C / SysTick 的寄存器定义（不依赖 CMSIS） |
+| `src/regs.h` | RCC / GPIO / TIM / USART / SysTick 的寄存器定义（不依赖 CMSIS） |
 | `src/hw.c` / `hw.h` | 时钟、SysTick 时基、延时、两颗 LED（PA5 / PB9）、四键扫描（**本人写**） |
 | `src/main.c` | 板端主循环：5 ms 扫键 → `menu_key` → 喂真实 dt → 脏了才重画（AI 写的接线层） |
 | `src/stub.c` | 给 `action.c` 的 `printf` / `time` 提供空实现，板端没有 libc（AI 写的接线层） |
-| `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新；巡线屏底部画 5 路传感器条 |
+| `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新；巡线屏底部画 8 路传感器条 |
 | `src/motor.c` / `motor.h` | TB6612 方向脚（PB12~PB15）+ TIM1 PWM（PA8/PA11，1 kHz） |
-| `src/track.c` / `track.h` | 5 路灰度读取、位置计算（-40~40，99=丢线） |
-| `src/follow.c` | 循迹控制：PD + 转弯降速 + 斜率限制 + 直角原地转 + 丢线找回 |
-| `src/usart.c` / `usart.h` | 调试串口 USART1（PA9=TX），115200，每 50ms 输出 CSV |
+| `src/track.c` / `track.h` | 八路灰度（I2C 0x12，PB10/PB11 软 I2C）、掩码 `track_mask()` |
+| `src/follow.c` | 循迹：查表差速 + 滤波 D + 直角反转 + 顺序判据上/下岛 + 十字 |
+| `src/usart.c` / `usart.h` | 调试串口 USART1（PA9=TX / PA10=RX），115200；停车时每秒 `hb` |
 | `src/oled.c` / `oled.h` | 软件 I2C（PB11 / PB10）+ SSD1306 初始化、整屏按页刷新 |
 | `src/gfx.c` / `gfx.h` | 1 KB 显存 + 5x7 ASCII 文字（`gfx_text()` 等） |
 | `src/gfx_zh.c` + `font12.c` / `font12.h` | 12px 中文点阵，接口与 `gfx.c` 完全相同，编译时二选一 |

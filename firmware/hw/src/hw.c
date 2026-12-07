@@ -66,11 +66,6 @@ void led2_set(int on) {
 	}
 }
 
-int key1_pressed(void) {
-	if ((GPIOA->IDR & (1U << 0)) == 0) return 1;
-	else return 0;
-}
-
 uint32_t millis(void) { return start_ms; } // 负责读取开机了多久
 
 void delay_ms(uint32_t ms) { // 负责等待差值

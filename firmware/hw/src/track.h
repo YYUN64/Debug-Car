@@ -19,7 +19,6 @@ void track_init(void);
 int track_mask(void);
 
 /* 线的位置：约 -42（偏左）~ +42（偏右），0 = 正中；99 = 一路都没看到（丢线） */
-int track_position(void);
 
 /* 有几路压线（0..8） */
 

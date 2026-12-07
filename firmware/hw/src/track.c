@@ -19,7 +19,6 @@
 
 #define IR_ADDR       0x12U
 #define IR_REG_DATA   0x30U
-#define IR_REG_ADJUST 0x01U
 
 #define G_SCL_PIN     10U      /* PB10 */
 #define G_SDA_PIN     11U      /* PB11 */
@@ -148,27 +147,6 @@ int track_mask(void)
 	}
 
 	return m;
-}
-
-int track_position(void)
-{
-	int m = track_mask();
-	int i;
-	int n = 0;
-	int sum = 0;
-
-	for (i = 0; i < 8; i++) {
-		if ((m >> i) & 1) {
-			n++;
-			sum += i;
-		}
-	}
-
-	if (n == 0) {
-		return 99;
-	}
-
-	return (sum * 20 / n) - 70;      /* 约 ±42 */
 }
 
 /* 只保留真正在用的接口 */

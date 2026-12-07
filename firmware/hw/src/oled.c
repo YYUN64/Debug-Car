@@ -8,7 +8,6 @@
   */
 
 #include "oled.h"
-#include "i2c_bus.h"
 #include "gfx.h"
 #include "regs.h"
 #include "hw.h"
@@ -185,103 +184,6 @@ static int i2c_write(uint8_t addr7, const uint8_t *data, uint16_t n)
 
     i2c_stop();
     return 0;
-}
-
-/* 读一个字节；ack=1 回 ACK（继续读），0 回 NACK（最后一个） */
-static uint8_t i2c_read_byte(int ack)
-{
-	uint8_t b = 0;
-	int i;
-
-	/* SDA(PB9) 切上拉输入，交给从机驱动；位段 4~7 */
-	GPIOB->BSRR = (1UL << SDA_PIN);
-	GPIOB->CRH  = (GPIOB->CRH & ~(0xFUL << 4)) | (0x8UL << 4);
-	i2c_delay();
-
-	for (i = 0; i < 8; i++) {
-		scl_set(1);
-		i2c_delay();
-		b = (uint8_t)((b << 1) | (((GPIOB->IDR & (1UL << SDA_PIN)) != 0U) ? 1 : 0));
-		scl_set(0);
-		i2c_delay();
-	}
-
-	/* 回 ACK/NACK：SDA 改回开漏输出 */
-	GPIOB->CRH = (GPIOB->CRH & ~(0xFUL << 4)) | (0x6UL << 4);
-	if (ack) {
-		GPIOB->BRR = (1UL << SDA_PIN);
-	}
-	else {
-		GPIOB->BSRR = (1UL << SDA_PIN);
-	}
-	i2c_delay();
-	scl_set(1);
-	i2c_delay();
-	scl_set(0);
-	i2c_delay();
-	GPIOB->BSRR = (1UL << SDA_PIN);
-
-	return b;
-}
-
-/* ---------------- 对外：给 8 路灰度等其它 I2C 设备用 ---------------- */
-
-void i2c_bus_init(void)
-{
-	i2c_init();
-}
-
-int i2c_write_reg(uint8_t addr7, uint8_t reg, const uint8_t *data, uint16_t n)
-{
-	uint16_t i;
-	int ok;
-
-	i2c_start();
-	ok = i2c_write_byte((uint8_t)(addr7 << 1));
-	if (!ok) { i2c_stop(); return -1; }
-	ok = i2c_write_byte(reg);
-	if (!ok) { i2c_stop(); return -1; }
-	for (i = 0; i < n; i++) {
-		ok = i2c_write_byte(data[i]);
-		if (!ok) { i2c_stop(); return -1; }
-	}
-	i2c_stop();
-
-	return 0;
-}
-
-int i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, uint16_t n)
-{
-	uint16_t i;
-	int ok;
-
-	i2c_start();
-	ok = i2c_write_byte((uint8_t)(addr7 << 1));
-	if (!ok) { i2c_stop(); return -1; }
-	ok = i2c_write_byte(reg);
-	if (!ok) { i2c_stop(); return -1; }
-
-	i2c_start();                       /* 重复起始 */
-	ok = i2c_write_byte((uint8_t)((addr7 << 1) | 1U));
-	if (!ok) { i2c_stop(); return -1; }
-
-	for (i = 0; i < n; i++) {
-		buf[i] = i2c_read_byte(i + 1U < n);
-	}
-	i2c_stop();
-
-	return 0;
-}
-
-int i2c_probe(uint8_t addr7)
-{
-	int ok;
-
-	i2c_start();
-	ok = i2c_write_byte((uint8_t)(addr7 << 1));
-	i2c_stop();
-
-	return ok;
 }
 
 static int send_cmds(const uint8_t *cmds, uint16_t n)

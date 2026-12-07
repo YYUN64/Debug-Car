@@ -18,8 +18,5 @@ void follow_tick(int ms);     /* 控制循环，主循环每 5ms 喂一次 */
 
 int  follow_finished(void);   /* 1 = 已回到起终点（十字）停车 */
 int  follow_lap_ms(void);     /* 上一圈用时（毫秒）；没跑完为 0 */
-int  follow_left_pwm(void);   /* 当前左轮 PWM（调试） */
-int  follow_right_pwm(void);  /* 当前右轮 PWM（调试） */
-int  follow_mask(void);       /* 当前灰度掩码（调试） */
 
 #endif /* FOLLOW_H */

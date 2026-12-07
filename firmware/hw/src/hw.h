@@ -35,7 +35,5 @@ void led2_set(int on);
 /** @brief 扫描四个按键（PB1/PB0/PA7/PA6），返回 1~4；没有新按下返回 0（内部已消抖，每 5ms 调一次） */
 int keys_scan(void);
 
-/** PB1，按下返回 1 */
-int key1_pressed(void);
 
 #endif /* HW_H */

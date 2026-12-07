@@ -15,11 +15,6 @@ static uint8_t s_fb[GFX_WIDTH * GFX_HEIGHT / 8];
 /* 哪几页被改过（bit0 = page0 … bit7 = page7），oled_flush 只推这些页 */
 static uint8_t s_dirty = 0xFFU;
 
-void gfx_mark_all_dirty(void)
-{
-    s_dirty = 0xFFU;
-}
-
 uint8_t gfx_dirty_mask(void)
 {
     return s_dirty;
