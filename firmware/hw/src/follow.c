@@ -31,7 +31,7 @@ enum {
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 250,      /* 直线基速（原 220，加 D 后小步提上来） */
-    CROSS_PWM = 260,
+    CROSS_PWM = 380,          /* 过十字/宽线：直线段，确认安全，可以快 */
 
     CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
     FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
@@ -406,7 +406,7 @@ void follow_tick(int ms)
 
     if (cross || count == 8) {
         state.pd_valid = 0;
-        i = cross ? CROSS_PWM : STRAIGHT_PWM;
+        i = CROSS_PWM;      /* 宽线和全黑都按十字的速度过 */
         drive(i, i, SLEW_NORMAL);
         return;
     }
