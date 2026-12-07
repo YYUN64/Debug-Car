@@ -41,7 +41,6 @@ enum {
 
     JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
     GATE_MS = 150,           /* 岛序列推进时，压住反转最多这么久 */
-    REV_MIN_MS = 80,         /* 反转最少转这么久，防止一启动就被退出条件秒退 */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     SEQ_WINDOW_MS = 400,     /* 三步必须在这么短时间内走完（高速下一路约 50ms） */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
@@ -89,7 +88,6 @@ static struct {
     uint32_t up_t, down_t;
     uint32_t seq_cool_until;
     uint32_t gate_until;          /* 这段时间内不许登记反转 */
-    uint32_t rev_started;         /* 反转开始的时刻 */
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
@@ -195,10 +193,6 @@ void follow_tick(int ms)
         int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
                                         : (rm & REV_EXIT_RIGHT);
 
-        /* 转起来的前 REV_MIN_MS 不认退出条件：反转开始时线往往还压在
-         * X4/X5 上，否则第一帧就"完成"，车根本没转。 */
-        if ((now - state.rev_started) < REV_MIN_MS) done = 0;
-
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
@@ -235,7 +229,6 @@ void follow_tick(int ms)
             }
             else {
                 state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
-                state.rev_started = now;
                 state.pd_valid = 0;   /* 微分从零重新开始，别把转之前的旧账带进来 */
             }
         }
