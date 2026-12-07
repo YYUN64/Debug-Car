@@ -282,6 +282,12 @@ void follow_tick(int ms)
     {
         unsigned fm = state.mask;
         unsigned fresh = state.fresh;
+        int rc = 0;              /* 本拍黑点数：岛口 3~4 路，十字 5 路以上 */
+        int kb;
+
+        for (kb = 0; kb < 8; kb++) {
+            if (fm & (1u << kb)) rc++;
+        }
 
         if (state.at_cross
             || (int32_t)(state.cross_at + 300 - now) > 0) {
@@ -314,7 +320,8 @@ void follow_tick(int ms)
                 if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
             }
             if (state.up_state == 2) {
-                if (fresh & 0x20U) {
+                /* 黑点太多说明是十字的宽黑带，不是岛口 */
+                if ((fresh & 0x20U) && rc <= 4) {
                     state.up_state = 0;
                     state.down_state = 0;
                     state.in_island = 1;     /* 上去了 */
@@ -343,7 +350,7 @@ void follow_tick(int ms)
                 if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
             }
             if (state.down_state == 2) {
-                if (fresh & 0x04U) {
+                if ((fresh & 0x04U) && rc <= 4) {
                     state.down_state = 0;
                     state.up_state = 0;
                     state.in_island = 0;     /* 下来了 */
