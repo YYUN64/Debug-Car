@@ -64,7 +64,3 @@ int encoder_right(void) {
 	return r_count;
 }
 
-void encoder_reset(void) {
-	l_count = 0;
-	r_count = 0;
-}

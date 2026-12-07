@@ -12,7 +12,6 @@ static int motor_speed = 60;  // 电机速度，60 到 100
 
 static int var_a = 0;
 int  a_get(void) { return var_a; }
-void a_set(int v) { var_a = v; }
 
 // Time Record
 static time_t start_time = 0; // 开机

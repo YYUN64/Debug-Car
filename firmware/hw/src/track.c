@@ -27,8 +27,6 @@
 #define I2C_DLY_LOOPS 20       /* ≈38kHz；改小会丢位！ */
 
 static int s_ok = 0;
-static unsigned s_latch = 0;   /* 读到的每一位都锁存，直到显式清除 */
-static int s_raw = 0;
 
 static void dly(void)
 {
@@ -116,17 +114,6 @@ void track_init(void)
 	bus_init();
 }
 
-void track_calibrate(int mode)
-{
-	uint8_t v = mode ? 1U : 0U;
-
-	i2c_start();
-	if (!wr((uint8_t)(IR_ADDR << 1)))     { i2c_stop(); return; }
-	if (!wr(IR_REG_ADJUST))               { i2c_stop(); return; }
-	wr(v);
-	i2c_stop();
-}
-
 int track_mask(void)
 {
 	uint8_t raw = 0;
@@ -151,8 +138,6 @@ int track_mask(void)
 	i2c_stop();
 
 	s_ok = 1;
-	s_raw = raw;
-	s_latch |= (unsigned)m;
 
 	/* 官方：bit7..bit0 = X1..X8，0 = 黑线
 	 * 统一成 bit0 = X1，1 = 压黑线 → 取反并倒序 */
@@ -163,19 +148,6 @@ int track_mask(void)
 	}
 
 	return m;
-}
-
-int track_count(void)
-{
-	int m = track_mask();
-	int i;
-	int n = 0;
-
-	for (i = 0; i < 8; i++) {
-		if ((m >> i) & 1) n++;
-	}
-
-	return n;
 }
 
 int track_position(void)
@@ -199,19 +171,5 @@ int track_position(void)
 	return (sum * 20 / n) - 70;      /* 约 ±42 */
 }
 
-/* 兼容旧接口 */
-int track_read_reg(int reg)   { (void)reg; return -1; }
-unsigned track_latch(void)
-{
-	return s_latch;
-}
-
-void track_latch_clear(void)
-{
-	s_latch = 0;
-}
-
-int track_raw(void)           { return s_raw; }
+/* 只保留真正在用的接口 */
 int track_ok(void)            { return s_ok; }
-int track_frames(void)        { return 0; }
-void track_keepalive(void)    { }

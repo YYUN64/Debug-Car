@@ -1,17 +1,17 @@
 /**
   ******************************************************************************
   * @file    follow.c
-  * @brief   循迹控制：小偏差 PD + 大偏差强弧 + 丢线找线
+  * @brief   循迹控制：查表差速 + 滤波 D + 直角反转 + 顺序判据上/下岛
   *
-  * 结构（2026-12-05 重构，方案来自 Codex 复核）：
-  *   1) 居中/小偏差：PD（KP=2, KD=2，含微分滤波）
-  *   2) 偏到外侧：按 blend 比例过渡到"内轮降、外轮升"的强弧（680/140）
-  *   3) 丢线：先延续最近弯向 100ms，再左右扫线；重见线立即恢复闭环
-  *   4) 十字：两端黑且 5~7 路 → 直行并计数，第 5 次停车
-  *   5) 八路全黑：直行（不计十字）
+  * 每次 tick 的优先级（上面的先执行，命中就 return）：
+  *   1) 反转保持中 / 反转草稿等待（直角弯靠它过）
+  *   2) 上岛（X8→X7→X6 新亮）/ 下岛（X1→X2→X3 新亮），迟 250ms 再拐
+  *   3) 十字：8 路全黑，直行快速通过（CROSS_PWM）
+  *   4) 查表差速：按哪几路压黑给左右轮加减，直道/弯道两套表
+  *   5) 阻尼：位置微分滤波后压差速，抑制直线蛇形
   *
   * 灰度约定：track_mask() bit0 = X1 最左 … bit7 = X8 最右，1 = 压黑线
-  * 位置：track_position() 约 ±70（本题按 (20*i-70) 计算）
+  * 位置：pos = 压黑各路 (20*i-70) 的平均值，约 ±70
   ******************************************************************************
   */
 
@@ -26,32 +26,18 @@
 
 enum {
     PERIOD_MS = 5,
-    REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
     REV_DELAY_MS = 70,      /* 最外侧亮起后延迟多久才反转 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 250,      /* 直线基速（原 220，加 D 后小步提上来） */
     CROSS_PWM = 380,          /* 过十字/宽线：直线段，确认安全，可以快 */
 
-    CENTER_DEADBAND = 5,       /* 位置单位，相邻探头间距为 20 */
     FORWARD_MIN_PWM = 170,     /* 内轮抬高：同样速度下轮差更小，转得温和 */
-    PD_LIMIT = 140,
     KD = 2,
-    D_LIMIT = 35,
 
-    ARC_BEGIN = 30,
-    ARC_FULL = 60,
-    ARC_SLOW_PCT = 85,       /* 强弧时整体降速到基速的 85%，外轮不再加速 */
-    ARC_INNER_PWM = 110,     /* 强弧内轮（比 FORWARD_MIN_PWM 更低，转弯靠它） */
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
 
-    LOST_ARC_MS = 100,
-    SCAN_HALF_MS = 300,
-    SCAN_LEGS = 4,
-    SCAN_PWM = 340,            /* 扫线时一轮正转、一轮反转 */
-    REACQUIRE_MAX_BLACK = 4,
-    REACQUIRE_FRAMES = 2,
     I2C_FAIL_MS = 100,
 
 
@@ -80,7 +66,6 @@ static struct {
     int running, finished;
     int left, right;
     unsigned mask;
-    int last_dir;
     int curve_mode;      /* 1 = 弯道模式（多边形/缓弯） */
     int curve_in_cnt, curve_out_cnt;
     uint32_t rev_until;      /* 反转保持到什么时候 */
@@ -93,11 +78,8 @@ static struct {
     int x36_left, x36_right;
     int ext_side;            /* +1 = X8，-1 = X1，0 = 无 */
     int rev_side;            /* +1 = 右轮反转，-1 = 左轮反转 */
-    int steer_mag;      /* 转向量：只增不减（除非完全丢线才回落） */
     int previous_error, derivative, pd_valid;
 
-    int searching, search_dir, reacquire;
-    uint32_t lost_at;
     int i2c_failed;
     uint32_t i2c_failed_at;
 
@@ -156,7 +138,6 @@ void follow_start(void)
     state.started_at = millis();
     state.last_tick = state.started_at - PERIOD_MS;
     state.running = 1;
-    state.steer_mag = 0;
 }
 
 void follow_stop(void)
@@ -350,7 +331,6 @@ void follow_tick(int ms)
 
     if (!track_ok()) {
         state.pd_valid = 0;
-        state.reacquire = 0;
         state.cross_run = 0;
         state.cross_clear = 0;
         if (!state.i2c_failed) {
@@ -373,9 +353,7 @@ void follow_tick(int ms)
     /* 看不到线：不做任何“找线”动作（不扫线、不反转），直接按上一次的方向
      * 用最小差速继续走，等着重新看到线。 */
     if (count == 0) {
-        state.searching = 0;
         state.pd_valid = 0;
-        state.reacquire = 0;
         state.cross_run = 0;
         state.cross_clear = 0;
 
@@ -384,7 +362,6 @@ void follow_tick(int ms)
         motor_set(state.left, state.right);
         return;
     }
-    state.searching = 0;
 
     cross = count >= 5 && count < 8 && (m & 0x81U) == 0x81U;
     if (cross && !state.cross_latched) {

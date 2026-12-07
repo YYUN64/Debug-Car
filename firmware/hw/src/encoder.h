@@ -18,6 +18,5 @@ void encoder_init(void);
 void encoder_update(void);     /* 轮询解码，主循环每次调用 */
 int  encoder_left(void);       /* 左轮累计计数，前进为正 */
 int  encoder_right(void);      /* 右轮累计计数，前进为正 */
-void encoder_reset(void);      /* 清零 */
 
 #endif /* ENCODER_H */
