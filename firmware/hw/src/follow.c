@@ -42,6 +42,7 @@ enum {
 
 
     JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
+    GATE_MS = 150,           /* 岛序列推进时，压住反转最多这么久 */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     SEQ_WINDOW_MS = 400,     /* 三步必须在这么短时间内走完（高速下一路约 50ms） */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
@@ -89,6 +90,7 @@ static struct {
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
     uint32_t up_t, down_t;
     uint32_t seq_cool_until;
+    uint32_t gate_until;          /* 这段时间内不许登记反转 */
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
@@ -262,10 +264,14 @@ void follow_tick(int ms)
             if (state.up_state == 0) {
                 if ((fresh & 0x80U) && (fm & 0x18U) && !(fm & 0x20U)) {
                     state.up_state = 1; state.up_t = now;
+                    state.gate_until = now + GATE_MS;
                 }
             }
             if (state.up_state == 1) {
-                if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
+                if (fresh & 0x40U) {
+                    state.up_state = 2; state.up_t = now;
+                    state.gate_until = now + GATE_MS;
+                }
             }
             if (state.up_state == 2) {
                 if (fresh & 0x20U) {
@@ -287,10 +293,14 @@ void follow_tick(int ms)
             if (state.down_state == 0) {
                 if ((fresh & 0x01U) && (fm & 0x18U)) {
                     state.down_state = 1; state.down_t = now;
+                    state.gate_until = now + GATE_MS;
                 }
             }
             if (state.down_state == 1) {
-                if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
+                if (fresh & 0x02U) {
+                    state.down_state = 2; state.down_t = now;
+                    state.gate_until = now + GATE_MS;
+                }
             }
             if (state.down_state == 2) {
                 if (fresh & 0x04U) {
@@ -532,10 +542,8 @@ void follow_tick(int ms)
         /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转）
          * 但"两条线"的图案不登记：中间亮 + 最外侧亮 + 相邻一路是白的，
          * 这是岛口（主线 + 斜边），不是直角弯（直角是连成一片的黑块）。 */
-        if ((m & 0x18U) != 0U
-            && (((m & 0x80U) && !(m & 0x20U))
-                || ((m & 0x01U) && !(m & 0x04U)))) {
-            state.ext_side = 0;
+        if ((int32_t)(state.gate_until - now) > 0) {
+            state.ext_side = 0;      /* 岛序列在推进，暂时不许反转 */
         }
         else if (m & 0x01U) {
             if (state.ext_side != -1) {
