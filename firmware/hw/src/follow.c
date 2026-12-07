@@ -59,6 +59,7 @@ enum {
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     SEQ_WINDOW_MS = 400,     /* 三步必须在这么短时间内走完（高速下一路约 50ms） */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
+    ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据（前面直角太多，容易误判） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -268,6 +269,12 @@ void follow_tick(int ms)
             state.down_state = 0;
         }
         else if ((int32_t)(state.seq_cool_until - now) > 0) {
+            state.up_state = 0;
+            state.down_state = 0;
+        }
+        else if (state.crosses < ISLAND_START_CROSSES) {
+            /* 前两个十字之前不启用：两次十字到第一个岛之间只有两个直角，
+             * 从这儿开始认岛最划算，前面的直角全部走普通反转。 */
             state.up_state = 0;
             state.down_state = 0;
         }
