@@ -200,15 +200,13 @@ void follow_tick(int ms)
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
 
+    /* 一拍只读一次灰度：fresh、mask、at_cross 必须来自同一次读数，
+     * 否则两次读数之间跳变会让"新亮"和"十字"对不上。 */
+    m = (unsigned)track_mask() & 0xFFU;
+    state.mask = m;
 #if ISLAND_ENABLE
-    /* 这里只负责留下"本拍新亮了哪些探头"，判定放到反转之后（反转优先）。 */
-    {
-        unsigned fm = (unsigned)track_mask() & 0xFFU;
-
-        state.mask = fm;
-        state.fresh = fm & ~state.prev_mask;
-        state.prev_mask = fm;
-    }
+    state.fresh = m & ~state.prev_mask;
+    state.prev_mask = m;
 #endif
 
     /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
@@ -231,9 +229,6 @@ void follow_tick(int ms)
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
     }
-
-    m = (unsigned)track_mask() & 0xFFU;
-    state.mask = m;
 
     /* 十字的唯一定义：X2 与 X7 同时亮，连续 3 帧才认。
      * 车在直角弯里会抖，X3/X6 这种一路抖一下很常见，
@@ -295,6 +290,12 @@ void follow_tick(int ms)
              * 从而误触发上岛；过十字后 300ms 内也不认。 */
             state.up_state = 0;
             state.down_state = 0;
+            if (state.at_cross) {
+                /* 关键：上岛是"预约"的（延迟 250ms 才拐），十字确认得晚 3 帧，
+                 * 只清状态不撤销预约，车照样会右拐。 */
+                state.junction_until = 0;
+                state.junction_start = 0;
+            }
         }
         else if ((int32_t)(state.rev_until - now) > 0) {
             state.up_state = 0;          /* 反转正在执行，顺序判据让路 */
