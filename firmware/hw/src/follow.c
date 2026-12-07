@@ -56,6 +56,7 @@ enum {
 
 
     JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
+    ISLAND_DELAY_MS = 300,   /* 序列齐了再直行多久才开始拐（实测要 300ms 左右） */
     SEQ_WINDOW_MS = 250,     /* 三步必须在这么短时间内走完 */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -98,6 +99,7 @@ static struct {
     uint32_t up_t, down_t;
     uint32_t seq_cool_until;
     uint32_t junction_until;
+    uint32_t junction_start;      /* 什么时候真正开始拐 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
 
 
@@ -271,7 +273,8 @@ void follow_tick(int ms)
                     state.up_state = 0;
                     state.down_state = 0;
                     state.junction_dir = 1;
-                    state.junction_until = now + JUNCTION_MS;
+                    state.junction_start = now + ISLAND_DELAY_MS;
+                    state.junction_until = state.junction_start + JUNCTION_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -297,7 +300,8 @@ void follow_tick(int ms)
                     /* 出岛也是右拐：绕一圈回来时主线在右侧，
                      * 左拐等于朝没有线的一侧打（实测直接冲出赛道）。 */
                     state.junction_dir = 1;
-                    state.junction_until = now + JUNCTION_MS;
+                    state.junction_start = now + ISLAND_DELAY_MS;
+                    state.junction_until = state.junction_start + JUNCTION_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -310,6 +314,10 @@ void follow_tick(int ms)
         }
 
         if ((int32_t)(state.junction_until - now) > 0) {
+            if ((int32_t)(now - state.junction_start) < 0) {
+                drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL); /* 还没到拐点 */
+                return;
+            }
             if (state.junction_dir > 0) {
                 drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);   /* 右拐 */
             }
