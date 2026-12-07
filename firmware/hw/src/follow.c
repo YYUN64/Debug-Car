@@ -232,14 +232,24 @@ void follow_tick(int ms)
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
     }
 
-    /* 十字的唯一定义：X2 与 X7 同时亮，连续 3 帧才认。
-     * 车在直角弯里会抖，X3/X6 这种一路抖一下很常见，
-     * 去抖就是防止抖出来的"假十字"把反转草稿作废。 */
-    if ((m & 0x42U) == 0x42U) {
-        if (state.x27_run < 3) state.x27_run++;
-    }
-    else {
-        state.x27_run = 0;
+    /* 十字：X2 与 X7 同时亮，或者黑点数 >= 6。
+     * 直角弯最宽也就 5 路（X1~X5），十字一般 6~8 路；两条并联保证
+     * 斜着过、线偏一点也能认出来，同时不会把直角误当十字。
+     * 连续 3 帧才确认（去抖）。 */
+    {
+        int rcw = 0;
+        int kw;
+
+        for (kw = 0; kw < 8; kw++) {
+            if (m & (1u << kw)) rcw++;
+        }
+
+        if (((m & 0x42U) == 0x42U) || (rcw >= 6)) {
+            if (state.x27_run < 3) state.x27_run++;
+        }
+        else {
+            state.x27_run = 0;
+        }
     }
     state.at_cross = (state.x27_run >= 3) ? 1 : 0;
     if (state.at_cross) {
@@ -257,7 +267,7 @@ void follow_tick(int ms)
             if (m & (1u << kk)) rc0++;
         }
 
-        if ((m & 0x42U) == 0x42U) {
+        if (((m & 0x42U) == 0x42U) || (rc0 >= 6)) {
             state.cross_lock = 1;
             state.narrow_run = 0;
             state.up_state = 0;
