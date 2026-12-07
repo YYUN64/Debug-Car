@@ -294,7 +294,9 @@ void follow_tick(int ms)
                 if (fresh & 0x04U) {
                     state.down_state = 0;
                     state.up_state = 0;
-                    state.junction_dir = -1;
+                    /* 出岛也是右拐：绕一圈回来时主线在右侧，
+                     * 左拐等于朝没有线的一侧打（实测直接冲出赛道）。 */
+                    state.junction_dir = 1;
                     state.junction_until = now + JUNCTION_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
