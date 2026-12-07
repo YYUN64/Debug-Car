@@ -63,6 +63,8 @@ enum {
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
     ISLAND_COOL_MS = 800,     /* 出岛后 800ms 内不再认新入口 */
+    SEQ_WINDOW_MS = 500,      /* V 型序列必须在这段时间内走完 */
+    AFTER_STRAIGHT_MS = 200,  /* 上岛拐完之后再强制直走 200ms */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -116,6 +118,9 @@ static struct {
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int runup;                    /* 连续窄中线帧数（进岛前的直行助跑） */
+    int seq_state;                /* 岛口 V 型序列走到第几步 */
+    uint32_t seq_t;               /* 上一步的时刻 */
+    uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
     uint32_t exit_cool_until;     /* 出岛冷却到什么时候 */
@@ -383,14 +388,45 @@ void follow_tick(int ms)
                 state.down_seen = 0;
             }
 
+            /* 岛口 V 型序列：X8→X7→X6 再回到 X7→X8。
+             * 只有"进去又出来"这种图案才会在岛口出现，抓到就等于确认在岛旁。 */
+            {
+                unsigned fresh = state.fresh;
+
+                if (!state.in_island && !state.cross_lock) {
+                    if (state.seq_state == 0) {
+                        if (fresh & 0x80U) { state.seq_state = 1; state.seq_t = now; }
+                    }
+                    else if (state.seq_state == 1) {
+                        if (fresh & 0x40U) { state.seq_state = 2; state.seq_t = now; }
+                    }
+                    else if (state.seq_state == 2) {
+                        if (fresh & 0x20U) { state.seq_state = 3; state.seq_t = now; }
+                    }
+                    else if (state.seq_state == 3) {
+                        if (fresh & 0x40U) { state.seq_state = 4; state.seq_t = now; }
+                    }
+                    else if (state.seq_state == 4) {
+                        if (fresh & 0x80U) { state.seq_state = 5; state.seq_t = now; }
+                    }
+                    if (state.seq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
+                        state.seq_state = 0;
+                    }
+                }
+                else {
+                    state.seq_state = 0;
+                }
+            }
+
             if (!state.in_island) {
                 if (state.wides >= ISLAND_START_CROSSES
                     && (int32_t)(state.exit_cool_until - now) <= 0
-                    && state.runup >= ISLAND_RUNUP_TICKS
-                    && state.up_seen >= PATTERN_FRAMES) {
+                    && state.seq_state == 5
+                    && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 1;
                     state.islands_up++;
                     state.island_since = now;
+                    state.seq_state = 0;
                     state.runup = 0;
                     state.up_seen = 0;
                     state.down_seen = 0;
@@ -398,6 +434,7 @@ void follow_tick(int ms)
                     state.junction_ms = JUNCTION_IN_MS;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
+                    state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -421,6 +458,12 @@ void follow_tick(int ms)
                     state.ext_side = 0;
                 }
             }
+        }
+
+        if ((int32_t)(state.straight_until - now) > 0
+            && (int32_t)(state.junction_until - now) <= 0) {
+            drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);   /* 拐完强制直走 */
+            return;
         }
 
         if ((int32_t)(state.junction_until - now) > 0) {
