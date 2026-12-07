@@ -192,11 +192,13 @@ void follow_tick(int ms)
     /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
-                                        : (rm & REV_EXIT_RIGHT);
+        /* 退出条件 = 线到了中间 且 已经离开触发它的那个外侧探头。
+         * 只判"X4/X5 亮"是错的：直线上 X4/X5 本来就常亮，
+         * 那样第一帧就判完成，反转根本转不动。 */
+        int done = (state.rev_side > 0)
+                   ? ((rm & REV_EXIT_LEFT)  && !(rm & 0x01U))   /* X4 亮且 X1 已灭 */
+                   : ((rm & REV_EXIT_RIGHT) && !(rm & 0x80U));  /* X5 亮且 X8 已灭 */
 
-        /* 转起来的前 REV_MIN_MS 不认退出条件：反转开始时线往往还压在
-         * X4/X5 上，否则第一帧就"完成"，车根本没转。 */
         if ((now - state.rev_started) < REV_MIN_MS) done = 0;
 
         if (done == 0U) {
