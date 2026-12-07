@@ -104,6 +104,7 @@ static struct {
 
     int cross_run, cross_latched, cross_clear, crosses;
     int wide_run, wide_latched, wides;   /* 宽线事件，只用来决定岛判据何时启用 */
+    int islands_up;                      /* 已经上过几个岛 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
@@ -293,6 +294,7 @@ void follow_tick(int ms)
                     state.up_state = 0;
                     state.down_state = 0;
                     state.in_island = 1;     /* 上去了 */
+                    state.islands_up++;
                     state.junction_dir = 1;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
@@ -412,7 +414,13 @@ void follow_tick(int ms)
     }
 
     cross = ((m & 0x24U) == 0x24U);
-    if (cross && !state.cross_latched) {
+
+    /* 两岛之间没有十字，只有直角和弧：在上过 1 个岛、还没上第 2 个之前
+     * 不计数，避免把直角误当十字把 5 次配额用光、提前停车。 */
+    if (cross && state.islands_up == 1) {
+        state.cross_run = 0;
+    }
+    else if (cross && !state.cross_latched) {
         if (++state.cross_run >= CROSS_ENTER_FRAMES) {
             state.cross_latched = 1;
             if (++state.crosses >= CROSS_STOP_COUNT) {
