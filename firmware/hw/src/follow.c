@@ -64,6 +64,13 @@ enum {
 
     KD_DAMP = 2,             /* 阻尼系数：位置变化越快，越提前压一点 */
 
+    /* 反转退出点：线扫到哪一路就停。
+     * 原来左转等 X5(0x10)、右转等 X4(0x08)，都在中心另一侧，
+     * 车身还有角速度，必然转过头；提前一路，到中线就停。
+     * 还想更早：左转 0x04(X3)、右转 0x20(X6)。 */
+    REV_EXIT_LEFT  = 0x08,   /* rev_side > 0：X1 触发、原地左转 */
+    REV_EXIT_RIGHT = 0x10,   /* rev_side < 0：X8 触发、原地右转 */
+
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
     CROSS_STOP_COUNT = 5
@@ -206,8 +213,8 @@ void follow_tick(int ms)
     /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int done = (state.rev_side > 0) ? (rm & 0x10U)   /* X5 */
-                                        : (rm & 0x08U);  /* X4 */
+        int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
+                                        : (rm & REV_EXIT_RIGHT);
 
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
