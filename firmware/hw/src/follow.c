@@ -62,7 +62,7 @@ enum {
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
-    ISLAND_COOL_MS = 800,     /* 出岛后 800ms 内不再认新入口 */
+    ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口（原来 800ms 会立刻又被判上岛） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
@@ -448,6 +448,7 @@ void follow_tick(int ms)
             if (!state.in_island) {
                 if (state.wides >= ISLAND_START_CROSSES
                     && (int32_t)(state.exit_cool_until - now) <= 0
+                    && (int32_t)(state.junction_until - now) <= 0
                     && state.seq_state == 5
                     && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 1;
