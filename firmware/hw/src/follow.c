@@ -391,10 +391,10 @@ void follow_tick(int ms)
     }
     state.searching = 0;
 
-    /* 十字：轴对称判定——8 路阵列的对称轴在 X4/X5 之间，
-     * 所以必须先同时压到中间两路，再看是不是一片宽黑。
-     * 只看"5~7 路"会把单侧的大黑块（例如 X5~X8）也当成十字。 */
-    cross = count >= 5 && ((m & 0x18U) == 0x18U);
+    /* 十字：X3 与 X6 同时亮（轴对称的一对，在中心两侧各隔一路）。
+     * 和上面"作废反转草稿"、下面"X3+X6 锁速直行"用的是同一个信号，
+     * 三处口径一致。 */
+    cross = ((m & 0x24U) == 0x24U);
     if (cross && !state.cross_latched) {
         if (++state.cross_run >= CROSS_ENTER_FRAMES) {
             state.cross_latched = 1;
