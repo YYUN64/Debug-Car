@@ -57,9 +57,11 @@ enum {
 
     JUNCTION_MS = 220,       /* 上/下岛拐弯持续多久（300 太容易转过头出线） */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
-    SEQ_WINDOW_MS = 400,     /* 三步必须在这么短时间内走完（高速下一路约 50ms） */
-    SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
-    ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据（前面直角太多，容易误判） */
+    ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
+    ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
+    PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
+    ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
+    ISLAND_COOL_MS = 800,     /* 出岛后 800ms 内不再认新入口 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -112,9 +114,10 @@ static struct {
     int narrow_run;                      /* 连续窄线帧数，够了才解锁 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
-    int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
-    uint32_t up_t, down_t;
-    uint32_t seq_cool_until;
+    int runup;                    /* 连续窄中线帧数（进岛前的直行助跑） */
+    int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
+    uint32_t island_since;        /* 进岛时刻 */
+    uint32_t exit_cool_until;     /* 出岛冷却到什么时候 */
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
@@ -270,8 +273,9 @@ void follow_tick(int ms)
         if (((m & 0x42U) == 0x42U) || (rc0 >= 6)) {
             state.cross_lock = 1;
             state.narrow_run = 0;
-            state.up_state = 0;
-            state.down_state = 0;
+            state.runup = 0;
+            state.up_seen = 0;
+            state.down_seen = 0;
             if ((int32_t)(state.junction_start - now) > 0) {
                 state.junction_until = 0;
                 state.junction_start = 0;
@@ -319,120 +323,113 @@ void follow_tick(int ms)
         }
     }
 #if ISLAND_ENABLE
-    /* ---------- 岔口：按"新亮"的顺序判上岛 / 下岛（反转优先，这里放后面） ----------
-     * 只认"新亮"（上升沿），同一拍最多推进一格，直角弯的"一起亮"不会连跳；
-     * 起点还要满足"两条线"（中间亮 + 外侧亮），直角弯是单条黑块，不满足。
+    /* ---------- 岔口（岛）：按"图案 + 持续时间"判，不再用上升沿顺序 ----------
+     * 思路来自 wyx688/Debug- MAX-MPU1.9 的环岛状态机，去掉 IMU 和地图窗口：
+     *   1) 直行助跑：连续 150ms 走在窄中线上，才允许认岛（弯道里认不出来）
+     *   2) 认岛图案：中间有黑 + 最外侧亮 + 相邻一路是白的（"两条线"）
+     *      连续 15ms 才算，斜着过、抖一下都不算
+     *   3) 十字/宽黑带（cross_lock 或 >=6 路黑）一律不认
+     *   4) 出岛：进岛满 2s 后出现镜像图案并持续 15ms
+     *   5) 出岛后 800ms 冷却，防止刚下来又被判上去
      */
     {
         unsigned fm = state.mask;
-        unsigned fresh = state.fresh;
-        int rc = 0;              /* 本拍黑点数：岛口 3~4 路，十字 5 路以上 */
+        int rc = 0;
         int kb;
+        int narrow_center;
+        int right_split;
+        int left_split;
+        int blur;
 
         for (kb = 0; kb < 8; kb++) {
             if (fm & (1u << kb)) rc++;
         }
 
-        if (state.cross_lock && !state.in_island) {
-            /* 岛上没有十字，而"下岛"必须优先：十字锁在岛上不生效，
-             * 否则出岛岔口一旦出现 X2+X7，下岛判据会被一起锁死。 */
-            /* 十字的宽黑带扫过探头时，会伪装成 X8→X7→X6 的顺序，
-             * 从而误触发上岛；过十字后 300ms 内也不认。 */
-            state.up_state = 0;
-            state.down_state = 0;
-            if (state.at_cross) {
-                /* 关键：上岛是"预约"的（延迟 250ms 才拐），十字确认得晚 3 帧，
-                 * 只清状态不撤销预约，车照样会右拐。 */
-                state.junction_until = 0;
+        narrow_center = (rc <= 3) && ((fm & 0x18U) != 0U);
+        right_split = (((fm & 0x18U) != 0U) && (fm & 0x80U) && !(fm & 0x20U));
+        left_split  = (((fm & 0x18U) != 0U) && (fm & 0x01U) && !(fm & 0x04U));
+        blur = (state.cross_lock || rc >= 6) ? 1 : 0;
+
+        if (blur) {
+            state.runup = 0;
+            state.up_seen = 0;
+            state.down_seen = 0;
+            if (state.at_cross && (int32_t)(state.junction_start - now) > 0) {
+                state.junction_until = 0;      /* 撤销还没开始执行的拐弯 */
                 state.junction_start = 0;
             }
         }
-        else if ((int32_t)(state.rev_until - now) > 0) {
-            state.up_state = 0;          /* 反转正在执行，顺序判据让路 */
-            state.down_state = 0;
-        }
-        else if ((int32_t)(state.seq_cool_until - now) > 0) {
-            state.up_state = 0;
-            state.down_state = 0;
-        }
-        else if (state.wides < ISLAND_START_CROSSES) {
-            /* 前两个十字之前不启用：两次十字到第一个岛之间只有两个直角，
-             * 从这儿开始认岛最划算，前面的直角全部走普通反转。 */
-            state.up_state = 0;
-            state.down_state = 0;
-        }
         else {
-            if (state.up_state == 0) {
-                if (!state.in_island
-                    && (fresh & 0x80U) && (fm & 0x18U) && !(fm & 0x20U)) {
-                    state.up_state = 1; state.up_t = now;
-                }
+            if (narrow_center) {
+                if (state.runup < ISLAND_RUNUP_TICKS) state.runup++;
             }
-            if (state.up_state == 1) {
-                if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
-            }
-            if (state.up_state == 2) {
-                /* 黑点太多说明是十字的宽黑带，不是岛口 */
-                if ((fresh & 0x20U) && rc <= 4) {
-                    state.up_state = 0;
-                    state.down_state = 0;
-                    state.in_island = 1;     /* 上去了 */
-                    state.islands_up++;
-                    state.junction_dir = 1;
-                    state.junction_start = now + ISLAND_DELAY_MS;
-                    state.junction_until = state.junction_start + JUNCTION_MS;
-                    state.seq_cool_until = now + SEQ_COOL_MS;
-                    state.rev_pending = 0;
-                    state.rev_until = 0;
-                    state.ext_side = 0;
-                }
-            }
-            if (state.up_state != 0 && (now - state.up_t) > SEQ_WINDOW_MS) {
-                state.up_state = 0;
+            else {
+                state.runup = 0;
             }
 
-            /* 只有真的上过岛才允许判下岛：直角弯口 X1~X5 同时亮时，
-             * X1/X2/X3 会同一拍新亮，会把普通弯误判成"下岛"并抢走左转。 */
-            if (state.down_state == 0) {
-                if (state.in_island && (fresh & 0x01U) && (fm & 0x18U)) {
-                    state.down_state = 1; state.down_t = now;
-                }
+            if (right_split) {
+                if (state.up_seen < PATTERN_FRAMES) state.up_seen++;
             }
-            if (state.down_state == 1) {
-                if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
+            else {
+                state.up_seen = 0;
             }
-            if (state.down_state == 2) {
-                if ((fresh & 0x04U) && rc <= 4) {
-                    state.down_state = 0;
-                    state.up_state = 0;
-                    state.in_island = 0;     /* 下来了 */
-                    /* 出岛默认右拐（绕一圈回来时主线在右侧）。
-                     * 曾试过"左右两边都亮就强制左拐"，会影响上岛，已撤掉。 */
+
+            if (left_split) {
+                if (state.down_seen < PATTERN_FRAMES) state.down_seen++;
+            }
+            else {
+                state.down_seen = 0;
+            }
+
+            if (!state.in_island) {
+                if (state.wides >= ISLAND_START_CROSSES
+                    && (int32_t)(state.exit_cool_until - now) <= 0
+                    && state.runup >= ISLAND_RUNUP_TICKS
+                    && state.up_seen >= PATTERN_FRAMES) {
+                    state.in_island = 1;
+                    state.islands_up++;
+                    state.island_since = now;
+                    state.runup = 0;
+                    state.up_seen = 0;
+                    state.down_seen = 0;
                     state.junction_dir = 1;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
-                    state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
                 }
             }
-            if (state.down_state != 0 && (now - state.down_t) > SEQ_WINDOW_MS) {
-                state.down_state = 0;
+            else {
+                if ((now - state.island_since) >= ISLAND_MIN_MS
+                    && state.down_seen >= PATTERN_FRAMES) {
+                    state.in_island = 0;
+                    state.island_since = 0;
+                    state.exit_cool_until = now + ISLAND_COOL_MS;
+                    state.runup = 0;
+                    state.up_seen = 0;
+                    state.down_seen = 0;
+                    state.junction_dir = 1;
+                    state.junction_start = now + ISLAND_DELAY_MS;
+                    state.junction_until = state.junction_start + JUNCTION_MS;
+                    state.rev_pending = 0;
+                    state.rev_until = 0;
+                    state.ext_side = 0;
+                }
             }
         }
 
         if ((int32_t)(state.junction_until - now) > 0) {
-            state.pd_valid = 0;      /* 拐弯期间不积累位置，微分每拍清零 */
+            state.pd_valid = 0;
             if ((int32_t)(now - state.junction_start) < 0) {
-                drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL); /* 还没到拐点 */
+                drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
                 return;
             }
             if (state.junction_dir > 0) {
-                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);   /* 右拐 */
+                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
             }
             else {
-                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);   /* 左拐 */
+                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);
             }
             return;
         }
@@ -695,7 +692,7 @@ void follow_tick(int ms)
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
         if (state.ext_side != 0 && state.rev_pending == 0
-            && (int32_t)(state.seq_cool_until - now) <= 0) {
+            && (int32_t)(state.junction_until - now) <= 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
             state.rev_at = now;
