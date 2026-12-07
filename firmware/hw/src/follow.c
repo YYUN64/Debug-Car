@@ -207,7 +207,9 @@ void follow_tick(int ms)
         else {
             /* 上岛：X8 新亮 → X7 新亮 → X6 新亮 */
             if (state.up_state == 0) {
-                if (fresh & 0x80U) { state.up_state = 1; state.up_t = now; }
+                if ((fresh & 0x80U) && (fm & 0x18U)) {
+                    state.up_state = 1; state.up_t = now;
+                }
             }
             else if (state.up_state == 1) {
                 if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
@@ -230,7 +232,9 @@ void follow_tick(int ms)
 
             /* 下岛：X1 新亮 → X2 新亮 → X3 新亮 */
             if (state.down_state == 0) {
-                if (fresh & 0x01U) { state.down_state = 1; state.down_t = now; }
+                if ((fresh & 0x01U) && (fm & 0x18U)) {
+                    state.down_state = 1; state.down_t = now;
+                }
             }
             else if (state.down_state == 1) {
                 if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
@@ -294,6 +298,14 @@ void follow_tick(int ms)
     if (state.rev_pending) {
         if ((m & 0x24U) == 0x24U) {
             state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
+        }
+
+        /* 顺序判据正在推进（X8→X7→X6）：先别反转，给它最多 250ms。
+         * 探头间距 20mm，车速下三步要 100ms 上下，70ms 的原延时不够。 */
+        if ((state.up_state != 0 || state.down_state != 0)
+            && (now - state.rev_at) < 250) {
+            drive(290, 290, SLEW_NORMAL);
+            return;
         }
 
         if ((now - state.rev_at) >= REV_DELAY_MS) {
