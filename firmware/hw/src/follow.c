@@ -323,9 +323,13 @@ void follow_tick(int ms)
                     state.down_state = 0;
                     state.up_state = 0;
                     state.in_island = 0;     /* 下来了 */
-                    /* 出岛也是右拐：绕一圈回来时主线在右侧，
-                     * 左拐等于朝没有线的一侧打（实测直接冲出赛道）。 */
+                    /* 出岛默认右拐（绕一圈回来时主线在右侧）。
+                     * 但如果左右两边同时亮（对称、分不清方向），强制往左走：
+                     * 实测这种情况按右拐会下不去，同一个岛要下两次。 */
                     state.junction_dir = 1;
+                    if ((fm & 0x07U) && (fm & 0xE0U)) {
+                        state.junction_dir = -1;
+                    }
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
