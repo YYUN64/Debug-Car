@@ -279,7 +279,9 @@ void follow_tick(int ms)
             if (m & (1u << kk)) rc0++;
         }
 
-        if (((m & 0x42U) == 0x42U) || (rc0 >= 6)) {
+        /* 强信号（>=6 路黑）单帧就上锁；弱信号（X2+X7）要连续 3 帧，
+         * 否则多段直角里晃一下就把十字锁打开、把反转吃掉。 */
+        if ((rc0 >= 6) || state.at_cross) {
             state.cross_lock = 1;
             state.narrow_run = 0;
             state.runup = 0;
