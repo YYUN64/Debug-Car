@@ -223,6 +223,13 @@ void follow_tick(int ms)
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
+
+        /* 反转是靠一侧轮子倒转实现的，退出时那侧轮子还在 -300 附近，
+         * 斜坡限制要 80ms 才能把它拉回前进，这 80ms 就是"转过头"的来源。
+         * 这里直接打到前进速度，绕过斜坡，立刻消掉角速度。 */
+        state.left = STRAIGHT_PWM;
+        state.right = STRAIGHT_PWM;
+        motor_set(state.left, state.right);
     }
 
     m = (unsigned)track_mask() & 0xFFU;
