@@ -71,11 +71,6 @@ enum {
     REV_EXIT_LEFT  = 0x08,   /* rev_side > 0：X1 触发、原地左转 */
     REV_EXIT_RIGHT = 0x10,   /* rev_side < 0：X8 触发、原地右转 */
 
-    /* 出反转/出岛拐弯后的软起步：车几乎静止时把差速限死，
-     * 等有了速度再放开，否则低速大差速 = 横摆角速度过大 = 摆尾。 */
-    SOFT_MS = 250,
-    SOFT_DIFF = 70,          /* 软起步期间两轮 PWM 之差的上限 */
-
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
     CROSS_STOP_COUNT = 5
@@ -114,7 +109,6 @@ static struct {
     uint32_t seq_cool_until;
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
-    uint32_t soft_until;          /* 软起步窗口到什么时候 */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
 
 
@@ -229,7 +223,6 @@ void follow_tick(int ms)
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
-        state.soft_until = now + SOFT_MS;
     }
 
     m = (unsigned)track_mask() & 0xFFU;
@@ -293,7 +286,6 @@ void follow_tick(int ms)
                     state.junction_dir = 1;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
-                    state.soft_until = state.junction_until + SOFT_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -321,7 +313,6 @@ void follow_tick(int ms)
                     state.junction_dir = 1;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
-                    state.soft_until = state.junction_until + SOFT_MS;
                     state.seq_cool_until = now + SEQ_COOL_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -548,19 +539,6 @@ void follow_tick(int ms)
 
             state.left += damp;
             state.right -= damp;
-
-            /* 软起步：刚出反转/拐弯时车几乎静止，差速必须限死，
-             * 否则低速大差速会甩出很大的横摆角速度，接着就是摆尾。 */
-            if ((int32_t)(state.soft_until - now) > 0) {
-                int mid  = (state.left + state.right) / 2;
-                int half = (state.right - state.left) / 2;
-
-                if (half > SOFT_DIFF / 2)  half = SOFT_DIFF / 2;
-                if (half < -SOFT_DIFF / 2) half = -SOFT_DIFF / 2;
-                state.left  = mid - half;
-                state.right = mid + half;
-            }
-
             if (state.left < 0)  state.left = 0;
             if (state.right < 0) state.right = 0;
             if (state.left > PWM_MAX)  state.left = PWM_MAX;
