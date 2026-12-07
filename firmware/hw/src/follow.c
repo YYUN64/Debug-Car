@@ -103,6 +103,7 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
+    int wide_run, wide_latched, wides;   /* 宽线事件，只用来决定岛判据何时启用 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
@@ -272,7 +273,7 @@ void follow_tick(int ms)
             state.up_state = 0;
             state.down_state = 0;
         }
-        else if (state.crosses < ISLAND_START_CROSSES) {
+        else if (state.wides < ISLAND_START_CROSSES) {
             /* 前两个十字之前不启用：两次十字到第一个岛之间只有两个直角，
              * 从这儿开始认岛最划算，前面的直角全部走普通反转。 */
             state.up_state = 0;
@@ -394,6 +395,22 @@ void follow_tick(int ms)
     /* 十字：X3 与 X6 同时亮（轴对称的一对，在中心两侧各隔一路）。
      * 和上面"作废反转草稿"、下面"X3+X6 锁速直行"用的是同一个信号，
      * 三处口径一致。 */
+    /* 宽线事件：只用于"岛判据何时启用"，和对外的十字判据解耦。
+     * 计数点变了不会再把岛的启用时机带偏。 */
+    if (count >= 5 && !state.wide_latched) {
+        if (++state.wide_run >= 3) {
+            state.wide_run = 0;
+            state.wide_latched = 1;
+            state.wides++;
+        }
+    }
+    else {
+        state.wide_run = 0;
+    }
+    if (state.wide_latched && count <= 2) {
+        state.wide_latched = 0;
+    }
+
     cross = ((m & 0x24U) == 0x24U);
     if (cross && !state.cross_latched) {
         if (++state.cross_run >= CROSS_ENTER_FRAMES) {
