@@ -118,7 +118,8 @@ static struct {
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int runup;                    /* 连续窄中线帧数（进岛前的直行助跑） */
-    int seq_state;                /* 岛口 V 型序列走到第几步 */
+    int seq_state;                /* 上岛 V 型序列走到第几步 */
+    int dseq_state;               /* 下岛 X1→X2→X3 走到第几步 */
     uint32_t seq_t;               /* 上一步的时刻 */
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
@@ -418,6 +419,29 @@ void follow_tick(int ms)
                 }
             }
 
+            /* 下岛序列：X1→X2→X3 依次新亮（只在岛上判） */
+            {
+                unsigned fresh = state.fresh;
+
+                if (state.in_island && !state.cross_lock) {
+                    if (state.dseq_state == 0) {
+                        if (fresh & 0x01U) { state.dseq_state = 1; state.seq_t = now; }
+                    }
+                    else if (state.dseq_state == 1) {
+                        if (fresh & 0x02U) { state.dseq_state = 2; state.seq_t = now; }
+                    }
+                    else if (state.dseq_state == 2) {
+                        if (fresh & 0x04U) { state.dseq_state = 3; state.seq_t = now; }
+                    }
+                    if (state.dseq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
+                        state.dseq_state = 0;
+                    }
+                }
+                else {
+                    state.dseq_state = 0;
+                }
+            }
+
             if (!state.in_island) {
                 if (state.wides >= ISLAND_START_CROSSES
                     && (int32_t)(state.exit_cool_until - now) <= 0
@@ -442,10 +466,13 @@ void follow_tick(int ms)
             }
             else {
                 if ((now - state.island_since) >= ISLAND_MIN_MS
-                    && state.down_seen >= PATTERN_FRAMES) {
+                    && state.dseq_state == 3
+                    && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 0;
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
+                    state.seq_state = 0;
+                    state.dseq_state = 0;
                     state.runup = 0;
                     state.up_seen = 0;
                     state.down_seen = 0;
@@ -453,6 +480,7 @@ void follow_tick(int ms)
                     state.junction_ms = JUNCTION_MS;
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
+                    state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
