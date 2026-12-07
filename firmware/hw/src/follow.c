@@ -52,8 +52,9 @@ enum {
     I2C_FAIL_MS = 100,
 
 
-    JUNCTION_MS = 280,       /* 岔口右拐持续多久 */
-    JUNCTION_COOL_MS = 1200, /* 出岔口后多久不再认岔口 */
+    JUNCTION_MS = 280,       /* 上/下岛拐弯持续多久 */
+    SEQ_WINDOW_MS = 250,     /* 三次依次亮必须在这么短时间内走完 */
+    SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -88,9 +89,11 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
-    int fork_run;                 /* 岔口连续帧计数 */
-    uint32_t fork_until;          /* 右拐保持到什么时候 */
-    uint32_t fork_cool_until;     /* 岔口冷却到什么时候 */
+    int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
+    uint32_t up_t, down_t;        /* 上一步的时刻 */
+    uint32_t seq_cool_until;      /* 序列冷却到什么时候 */
+    uint32_t junction_until;      /* 上/下岛拐弯保持到什么时候 */
+    int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
 
 
     uint32_t started_at, last_tick, lap_ms;
@@ -252,38 +255,14 @@ void follow_tick(int ms)
     }
     state.searching = 0;
 
-    /* ---------- 岔口（岛的挂接点）：5~7 路黑 + 两端同时亮 ----------
-     * 顺时针路线：两个六边形都在行进方向右侧，所以进岛、出岛都是右拐。
-     * 右拐 280ms 后交回正常循迹；1.2s 内不再认岔口，避免同一个路口反复触发。
-     */
-    {
-        int fork = (count >= 5 && count < 8 && (m & 0x81U) == 0x81U);
-
-        if (fork && !state.cross_latched
-            && (int32_t)(state.fork_cool_until - now) <= 0) {
-            if (state.fork_run < 3) state.fork_run++;
-            if (state.fork_run >= 2) {
-                state.fork_run = 0;
-                state.fork_until = now + JUNCTION_MS;
-                state.fork_cool_until = now + JUNCTION_COOL_MS;
-            }
-        }
-        else {
-            state.fork_run = 0;
-        }
-
-        if ((int32_t)(state.fork_until - now) > 0) {
-            drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
-            return;
-        }
-    }
-
     /* ---------- 十字：X1~X8 全亮 ----------
      * 车正压在横线上时整条探头都被遮住，所以 8 路全黑就是十字。
      * 连续 3 帧才算（防止一瞬间的毛刺）；计一次数就锁存，
      * 等回到窄线（<=2 路）再解锁，同一个路口不会重复计数。
      */
     if (count == 8) {
+        state.up_state = 0;      /* 压到十字上时，顺序判据一律作废 */
+        state.down_state = 0;
         if (!state.cross_latched) {
             if (++state.cross_run >= CROSS_ENTER_FRAMES) {
                 state.cross_run = 0;
@@ -311,6 +290,66 @@ void follow_tick(int ms)
     }
     else {
         state.cross_clear = 0;
+    }
+
+    /* ---------- 岔口：按探头亮起的顺序分上岛 / 下岛 ----------
+     * 上岛：X8→X7→X6 依次亮（六边形的斜边从右侧扫进探头排）
+     * 下岛：X1→X2→X3 依次亮（绕完一圈回主线时从左侧扫进来）
+     * 三次必须在 250ms 内走完；触发后 1.5s 不认新序列，
+     * 否则拐弯本身把线扫过探头排，会立刻被当成"下岛"。
+     */
+    if ((int32_t)(state.seq_cool_until - now) > 0) {
+        state.up_state = 0;
+        state.down_state = 0;
+    }
+    else {
+        if (state.up_state == 0 && (m & 0x80U)) {
+            state.up_state = 1;
+            state.up_t = now;
+        }
+        if (state.up_state == 1 && (m & 0x40U)) {
+            state.up_state = 2;
+            state.up_t = now;
+        }
+        if (state.up_state == 2 && (m & 0x20U)) {
+            state.up_state = 0;
+            state.down_state = 0;
+            state.seq_cool_until = now + SEQ_COOL_MS;
+            state.junction_until = now + JUNCTION_MS;
+            state.junction_dir = 1;              /* 右拐上岛 */
+        }
+        if (state.up_state != 0 && (now - state.up_t) > SEQ_WINDOW_MS) {
+            state.up_state = 0;
+        }
+
+        if (state.down_state == 0 && (m & 0x01U)) {
+            state.down_state = 1;
+            state.down_t = now;
+        }
+        if (state.down_state == 1 && (m & 0x02U)) {
+            state.down_state = 2;
+            state.down_t = now;
+        }
+        if (state.down_state == 2 && (m & 0x04U)) {
+            state.down_state = 0;
+            state.up_state = 0;
+            state.seq_cool_until = now + SEQ_COOL_MS;
+            state.junction_until = now + JUNCTION_MS;
+            state.junction_dir = -1;             /* 左拐下岛 */
+        }
+        if (state.down_state != 0 && (now - state.down_t) > SEQ_WINDOW_MS) {
+            state.down_state = 0;
+        }
+    }
+
+    if ((int32_t)(state.junction_until - now) > 0) {
+        if (state.junction_dir > 0) {
+            drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);    /* 右拐 */
+        }
+        else {
+            drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);    /* 左拐 */
+        }
+        return;
     }
 
     /* ---------- 直道 / 弯道模式切换（多边形：先内后外） ----------
