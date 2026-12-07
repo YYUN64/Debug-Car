@@ -215,6 +215,7 @@ void follow_tick(int ms)
         }
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
+        state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
     }
 
     m = (unsigned)track_mask() & 0xFFU;
@@ -237,6 +238,7 @@ void follow_tick(int ms)
             }
             else {
                 state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
+                state.pd_valid = 0;   /* 微分从零重新开始，别把转之前的旧账带进来 */
             }
         }
         else {
@@ -316,6 +318,7 @@ void follow_tick(int ms)
         }
 
         if ((int32_t)(state.junction_until - now) > 0) {
+            state.pd_valid = 0;      /* 拐弯期间不积累位置，微分每拍清零 */
             if ((int32_t)(now - state.junction_start) < 0) {
                 drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL); /* 还没到拐点 */
                 return;
