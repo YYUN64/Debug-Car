@@ -56,7 +56,7 @@ enum {
 
 
     JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
-    ISLAND_DELAY_MS = 300,   /* 序列齐了再直行多久才开始拐（实测要 300ms 左右） */
+    ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     SEQ_WINDOW_MS = 250,     /* 三步必须在这么短时间内走完 */
     SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
