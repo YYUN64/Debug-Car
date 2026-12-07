@@ -212,7 +212,7 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
+    /* 反转保持中：左转（X1 触发）转到 X4 亮退出；右转（X8 触发）转到 X5 亮退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
