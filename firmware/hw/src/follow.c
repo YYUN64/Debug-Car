@@ -63,12 +63,13 @@ enum {
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
     ISLAND_COOL_MS = 800,     /* 出岛后 800ms 内不再认新入口 */
-    SEQ_WINDOW_MS = 500,      /* V 型序列必须在这段时间内走完 */
-    AFTER_STRAIGHT_MS = 200,  /* 上岛拐完之后再强制直走 200ms */
+    SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
+    AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
+    AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
-    KD_DAMP = 2,             /* 阻尼系数：位置变化越快，越提前压一点 */
+    KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
 
     /* 反转退出点：线扫到哪一路就停。
      * 原来左转等 X5(0x10)、右转等 X4(0x08)，都在中心另一侧，
@@ -424,13 +425,15 @@ void follow_tick(int ms)
                 unsigned fresh = state.fresh;
 
                 if (state.in_island && !state.cross_lock) {
+                    /* 用顺序 if 而不是 else-if：高速下 X1/X2/X3 可能同一拍全亮，
+                     * 每拍只推一格会永远卡在第一格（下不了岛）。 */
                     if (state.dseq_state == 0) {
                         if (fresh & 0x01U) { state.dseq_state = 1; state.seq_t = now; }
                     }
-                    else if (state.dseq_state == 1) {
+                    if (state.dseq_state == 1) {
                         if (fresh & 0x02U) { state.dseq_state = 2; state.seq_t = now; }
                     }
-                    else if (state.dseq_state == 2) {
+                    if (state.dseq_state == 2) {
                         if (fresh & 0x04U) { state.dseq_state = 3; state.seq_t = now; }
                     }
                     if (state.dseq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
@@ -490,7 +493,9 @@ void follow_tick(int ms)
 
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
-            drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);   /* 拐完强制直走 */
+            int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : STRAIGHT_PWM;
+
+            drive(sp, sp, SLEW_NORMAL);   /* 拐完强制直走 */
             return;
         }
 
