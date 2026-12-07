@@ -105,6 +105,8 @@ static struct {
     int cross_run, cross_latched, cross_clear, crosses;
     int wide_run, wide_latched, wides;   /* 宽线事件，只用来决定岛判据何时启用 */
     int islands_up;                      /* 已经上过几个岛 */
+    int x27_run;                         /* X2+X7 连续帧数（去抖） */
+    int at_cross;                        /* 1 = 确认压在十字上 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
     int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
@@ -232,12 +234,23 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     state.mask = m;
 
+    /* 十字的唯一定义：X2 与 X7 同时亮，连续 3 帧才认。
+     * 车在直角弯里会抖，X3/X6 这种一路抖一下很常见，
+     * 去抖就是防止抖出来的"假十字"把反转草稿作废。 */
+    if ((m & 0x42U) == 0x42U) {
+        if (state.x27_run < 3) state.x27_run++;
+    }
+    else {
+        state.x27_run = 0;
+    }
+    state.at_cross = (state.x27_run >= 3) ? 1 : 0;
+
     /* 草稿等待期：每拍都看灰度
      *   · 期间读到 X3==X6  → 舍去草稿
      *   · 满 200ms        → 执行草稿
      *   · 其它             → 速度锁 220/220 等 */
     if (state.rev_pending) {
-        if ((m & 0x24U) == 0x24U) {
+        if (state.at_cross) {
             state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
         }
 
@@ -413,7 +426,7 @@ void follow_tick(int ms)
         state.wide_latched = 0;
     }
 
-    cross = ((m & 0x42U) == 0x42U);   /* X2 与 X7 同时亮（轴对称的一对） */
+    cross = state.at_cross;
 
     /* 两岛之间没有十字，只有直角和弧：在上过 1 个岛、还没上第 2 个之前
      * 不计数，避免把直角误当十字把 5 次配额用光、提前停车。 */
@@ -522,7 +535,7 @@ void follow_tick(int ms)
 
         /* X3 与 X6 同时亮 → 锁住当前速度 0.3s（跨过 X1/X8 的转弯动作，
          * 避免被误判成十字） */
-        if ((m & 0x24U) == 0x24U) {
+        if (state.at_cross) {
             state.x36_left = (state.left == 0 && state.right == 0)
                              ? STRAIGHT_PWM : state.left;
             state.x36_right = (state.left == 0 && state.right == 0)
