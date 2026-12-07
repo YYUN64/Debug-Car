@@ -417,7 +417,7 @@ void follow_tick(int ms)
         state.wide_latched = 0;
     }
 
-    cross = ((m & 0x24U) == 0x24U);
+    cross = ((m & 0x44U) == 0x44U);   /* X2 与 X6 同时亮 */
 
     /* 两岛之间没有十字，只有直角和弧：在上过 1 个岛、还没上第 2 个之前
      * 不计数，避免把直角误当十字把 5 次配额用光、提前停车。 */
