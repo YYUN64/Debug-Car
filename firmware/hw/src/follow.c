@@ -350,7 +350,8 @@ void follow_tick(int ms)
         }
         else {
             if (state.up_state == 0) {
-                if ((fresh & 0x80U) && (fm & 0x18U) && !(fm & 0x20U)) {
+                if (!state.in_island
+                    && (fresh & 0x80U) && (fm & 0x18U) && !(fm & 0x20U)) {
                     state.up_state = 1; state.up_t = now;
                 }
             }
