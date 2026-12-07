@@ -66,6 +66,8 @@ enum {
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
+    COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
+    COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -123,6 +125,8 @@ static struct {
     int dseq_state;               /* 下岛 X1→X2→X3 走到第几步 */
     uint32_t seq_t;               /* 上一步的时刻 */
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
+    uint32_t counter_until;       /* 直角转完"反打一下"到什么时候 */
+    int counter_left, counter_right;
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
     uint32_t exit_cool_until;     /* 出岛冷却到什么时候 */
@@ -242,6 +246,26 @@ void follow_tick(int ms)
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
+
+        /* 反转是靠一侧轮子倒转完成的，退出时车还带着角速度。
+         * 立刻朝反方向轻打一下把它刹住（"转正"），再交回循迹。 */
+        if (COUNTER_MS > 0) {
+            if (state.rev_side > 0) {          /* 刚才向左转，现在向右打 */
+                state.counter_left  = COUNTER_PWM;
+                state.counter_right = -COUNTER_PWM;
+            }
+            else {
+                state.counter_left  = -COUNTER_PWM;
+                state.counter_right = COUNTER_PWM;
+            }
+            state.counter_until = now + COUNTER_MS;
+        }
+    }
+
+    /* 直角转正：反打一小下，把残余角速度刹住 */
+    if ((int32_t)(state.counter_until - now) > 0) {
+        drive(state.counter_left, state.counter_right, SLEW_TURN);
+        return;
     }
 
     /* 十字：X2 与 X7 同时亮，或者黑点数 >= 6。
