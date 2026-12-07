@@ -21,6 +21,9 @@
 #include "hw.h"
 #include "regs.h"
 
+/* 1 = 启用"上岛/下岛"顺序判据；出问题改成 0 重编，行为就完全回到基准版 */
+#define ISLAND_ENABLE 1
+
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
@@ -51,6 +54,12 @@ enum {
     REACQUIRE_FRAMES = 2,
     I2C_FAIL_MS = 100,
 
+
+    JUNCTION_MS = 300,       /* 上/下岛拐弯持续多久 */
+    SEQ_WINDOW_MS = 250,     /* 三步必须在这么短时间内走完 */
+    SEQ_COOL_MS = 1500,      /* 触发后多久不认新序列 */
+    JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
+    JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -83,6 +92,12 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
+    unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
+    int up_state, down_state;     /* X8→X7→X6 / X1→X2→X3 走到第几步 */
+    uint32_t up_t, down_t;
+    uint32_t seq_cool_until;
+    uint32_t junction_until;
+    int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
 
 
     uint32_t started_at, last_tick, lap_ms;
@@ -165,6 +180,89 @@ void follow_tick(int ms)
     elapsed = now - state.last_tick;
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
+
+#if ISLAND_ENABLE
+    /* ---------- 岔口：按"新亮"的顺序判上岛 / 下岛 ----------
+     * 必须放在最前面：X8 一亮的同一拍，下面的反转状态机就会登记草稿，
+     * 一旦它接管，这一段就永远轮不到执行。
+     * 只认"新亮"（上升沿），所以直角弯里 3 路一起亮不会误判：
+     * 同一拍最多推进一格，第二拍没有新亮就不再推进。
+     */
+    {
+        unsigned fm = (unsigned)track_mask() & 0xFFU;
+        unsigned fresh;
+
+        state.mask = fm;
+        fresh = fm & ~state.prev_mask;
+        state.prev_mask = fm;
+
+        if ((int32_t)(state.rev_until - now) > 0) {
+            state.up_state = 0;          /* 反转状态机在跑，顺序判据让路 */
+            state.down_state = 0;
+        }
+        else if ((int32_t)(state.seq_cool_until - now) > 0) {
+            state.up_state = 0;
+            state.down_state = 0;
+        }
+        else {
+            /* 上岛：X8 新亮 → X7 新亮 → X6 新亮 */
+            if (state.up_state == 0) {
+                if (fresh & 0x80U) { state.up_state = 1; state.up_t = now; }
+            }
+            else if (state.up_state == 1) {
+                if (fresh & 0x40U) { state.up_state = 2; state.up_t = now; }
+            }
+            else if (state.up_state == 2) {
+                if (fresh & 0x20U) {
+                    state.up_state = 0;
+                    state.down_state = 0;
+                    state.junction_dir = 1;
+                    state.junction_until = now + JUNCTION_MS;
+                    state.seq_cool_until = now + SEQ_COOL_MS;
+                    state.rev_pending = 0;
+                    state.rev_until = 0;
+                    state.ext_side = 0;
+                }
+            }
+            if (state.up_state != 0 && (now - state.up_t) > SEQ_WINDOW_MS) {
+                state.up_state = 0;
+            }
+
+            /* 下岛：X1 新亮 → X2 新亮 → X3 新亮 */
+            if (state.down_state == 0) {
+                if (fresh & 0x01U) { state.down_state = 1; state.down_t = now; }
+            }
+            else if (state.down_state == 1) {
+                if (fresh & 0x02U) { state.down_state = 2; state.down_t = now; }
+            }
+            else if (state.down_state == 2) {
+                if (fresh & 0x04U) {
+                    state.down_state = 0;
+                    state.up_state = 0;
+                    state.junction_dir = -1;
+                    state.junction_until = now + JUNCTION_MS;
+                    state.seq_cool_until = now + SEQ_COOL_MS;
+                    state.rev_pending = 0;
+                    state.rev_until = 0;
+                    state.ext_side = 0;
+                }
+            }
+            if (state.down_state != 0 && (now - state.down_t) > SEQ_WINDOW_MS) {
+                state.down_state = 0;
+            }
+        }
+
+        if ((int32_t)(state.junction_until - now) > 0) {
+            if (state.junction_dir > 0) {
+                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);   /* 右拐 */
+            }
+            else {
+                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);   /* 左拐 */
+            }
+            return;
+        }
+    }
+#endif
 
     /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
     if ((int32_t)(state.x36_until - now) > 0) {
@@ -404,7 +502,8 @@ void follow_tick(int ms)
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
-        if (state.ext_side != 0 && state.rev_pending == 0) {
+        if (state.ext_side != 0 && state.rev_pending == 0
+            && (int32_t)(state.seq_cool_until - now) <= 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
             state.rev_at = now;
