@@ -27,7 +27,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 130,     /* 最外侧亮起后延迟多久才反转（原 70 太短，十字还没认出来就转） */
+    REV_DELAY_MS = 80,      /* 最外侧亮起后延迟多久才反转；十字靠立即撤销草稿，不靠拖长它 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 250,      /* 直线基速（原 220，加 D 后小步提上来） */
@@ -295,11 +295,14 @@ void follow_tick(int ms)
      *   · 满 200ms        → 执行草稿
      *   · 其它             → 速度锁 220/220 等 */
     if (state.rev_pending) {
-        if (state.at_cross) {
-            state.rev_discard = 1;          /* 只做标记，仍然等满 200ms */
+        if (state.cross_lock) {
+            /* 认出十字就立刻撤销草稿，不再等满延迟：
+             * 这样延迟可以保持很短（不跑远、不过头），
+             * 十字也不会被当成直角去原地转。 */
+            state.rev_pending = 0;
+            state.rev_discard = 0;
         }
-
-        if ((now - state.rev_at) >= REV_DELAY_MS) {
+        else if ((now - state.rev_at) >= REV_DELAY_MS) {
             state.rev_pending = 0;
 
             if (state.rev_discard) {
