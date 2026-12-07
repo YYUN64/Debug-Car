@@ -391,7 +391,10 @@ void follow_tick(int ms)
     }
     state.searching = 0;
 
-    cross = count >= 5 && count < 8 && (m & 0x81U) == 0x81U;
+    /* 十字：轴对称判定——8 路阵列的对称轴在 X4/X5 之间，
+     * 所以必须先同时压到中间两路，再看是不是一片宽黑。
+     * 只看"5~7 路"会把单侧的大黑块（例如 X5~X8）也当成十字。 */
+    cross = count >= 5 && ((m & 0x18U) == 0x18U);
     if (cross && !state.cross_latched) {
         if (++state.cross_run >= CROSS_ENTER_FRAMES) {
             state.cross_latched = 1;
