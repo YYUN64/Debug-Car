@@ -320,7 +320,9 @@ void follow_tick(int ms)
             if (fm & (1u << kb)) rc++;
         }
 
-        if (state.cross_lock) {
+        if (state.cross_lock && !state.in_island) {
+            /* 岛上没有十字，而"下岛"必须优先：十字锁在岛上不生效，
+             * 否则出岛岔口一旦出现 X2+X7，下岛判据会被一起锁死。 */
             /* 十字的宽黑带扫过探头时，会伪装成 X8→X7→X6 的顺序，
              * 从而误触发上岛；过十字后 300ms 内也不认。 */
             state.up_state = 0;
