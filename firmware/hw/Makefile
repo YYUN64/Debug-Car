@@ -40,6 +40,13 @@ OBJS   := $(patsubst src/%.c,build/%.o,$(SRCS)) \
           build/menu.o build/action.o build/id.o
 TARGET := $(NAME).elf
 
+# ---- 台架调参固件：不走菜单，上电等串口 SET，跑轮速 PID ----
+TUNE_SRCS := src/main_tune.c src/startup.c src/hw.c src/motor.c src/usart.c \
+             src/encoder.c src/speed.c src/tune.c
+TUNE_OBJS := $(patsubst src/%.c,build/%.o,$(TUNE_SRCS))
+TUNE_NAME := tune_fw
+TUNE_TARGET := $(TUNE_NAME).elf
+
 all: $(TARGET) $(NAME).hex $(NAME).bin
 
 build:
@@ -68,6 +75,24 @@ $(NAME).hex: $(TARGET)
 $(NAME).bin: $(TARGET)
 	$(OBJCOPY) -O binary $< $@
 
+# ---- 台架调参固件 ----
+tune: $(TUNE_TARGET) $(TUNE_NAME).hex $(TUNE_NAME).bin
+
+$(TUNE_TARGET): $(TUNE_OBJS) linker.ld | build
+	$(CC) $(CFLAGS) -T linker.ld -nostdlib -Wl,--gc-sections \
+	      -Wl,-Map=build/$(TUNE_NAME).map -Wl,--print-memory-usage \
+	      $(TUNE_OBJS) -o $@
+	$(SIZE) $@
+
+$(TUNE_NAME).hex: $(TUNE_TARGET)
+	$(OBJCOPY) -O ihex $< $@
+
+$(TUNE_NAME).bin: $(TUNE_TARGET)
+	$(OBJCOPY) -O binary $< $@
+
+tune_flash: $(TUNE_NAME).bin
+	st-flash write $(TUNE_NAME).bin 0x08000000
+
 # 需要先装 stlink 工具（st-flash）
 flash: $(NAME).bin
 	st-flash write $(NAME).bin 0x08000000
@@ -75,4 +100,4 @@ flash: $(NAME).bin
 clean:
 	rm -rf build $(NAME).elf $(NAME).hex $(NAME).bin
 
-.PHONY: all clean flash
+.PHONY: all clean flash tune tune_flash
