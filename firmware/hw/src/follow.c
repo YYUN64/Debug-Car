@@ -52,6 +52,11 @@ enum {
     I2C_FAIL_MS = 100,
 
 
+    JUNCTION_MS = 280,       /* 岔口右拐持续多久 */
+    JUNCTION_COOL_MS = 1200, /* 出岔口后多久不再认岔口 */
+    JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
+    JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
+
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
     CROSS_STOP_COUNT = 5
@@ -83,6 +88,9 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
+    int fork_run;                 /* 岔口连续帧计数 */
+    uint32_t fork_until;          /* 右拐保持到什么时候 */
+    uint32_t fork_cool_until;     /* 岔口冷却到什么时候 */
 
 
     uint32_t started_at, last_tick, lap_ms;
@@ -154,7 +162,6 @@ void follow_tick(int ms)
     uint32_t elapsed;
     unsigned m;
     int count = 0, sum = 0;
-    int cross;
 
     int i;
 
@@ -165,12 +172,6 @@ void follow_tick(int ms)
     elapsed = now - state.last_tick;
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
-
-    /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
-    if ((int32_t)(state.x36_until - now) > 0) {
-        drive(state.x36_left, state.x36_right, SLEW_NORMAL);
-        return;
-    }
 
     /* 反转保持中：X1 触发的转到 X5 亮为止；X8 触发的转到 X4 亮为止 */
     if ((int32_t)(state.rev_until - now) > 0) {
@@ -251,38 +252,66 @@ void follow_tick(int ms)
     }
     state.searching = 0;
 
-    cross = count >= 5 && count < 8 && (m & 0x81U) == 0x81U;
-    if (cross && !state.cross_latched) {
-        if (++state.cross_run >= CROSS_ENTER_FRAMES) {
-            state.cross_latched = 1;
-            if (++state.crosses >= CROSS_STOP_COUNT) {
-                state.finished = 1;
-                state.lap_ms = now - state.started_at;
-                follow_stop();
-                beep(300);
-                return;
+    /* ---------- 岔口（岛的挂接点）：5~7 路黑 + 两端同时亮 ----------
+     * 顺时针路线：两个六边形都在行进方向右侧，所以进岛、出岛都是右拐。
+     * 右拐 280ms 后交回正常循迹；1.2s 内不再认岔口，避免同一个路口反复触发。
+     */
+    {
+        int fork = (count >= 5 && count < 8 && (m & 0x81U) == 0x81U);
+
+        if (fork && !state.cross_latched
+            && (int32_t)(state.fork_cool_until - now) <= 0) {
+            if (state.fork_run < 3) state.fork_run++;
+            if (state.fork_run >= 2) {
+                state.fork_run = 0;
+                state.fork_until = now + JUNCTION_MS;
+                state.fork_cool_until = now + JUNCTION_COOL_MS;
             }
         }
-    } else {
-        state.cross_run = 0;
+        else {
+            state.fork_run = 0;
+        }
+
+        if ((int32_t)(state.fork_until - now) > 0) {
+            drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
+            return;
+        }
     }
 
+    /* ---------- 十字：X1~X8 全亮 ----------
+     * 车正压在横线上时整条探头都被遮住，所以 8 路全黑就是十字。
+     * 连续 3 帧才算（防止一瞬间的毛刺）；计一次数就锁存，
+     * 等回到窄线（<=2 路）再解锁，同一个路口不会重复计数。
+     */
+    if (count == 8) {
+        if (!state.cross_latched) {
+            if (++state.cross_run >= CROSS_ENTER_FRAMES) {
+                state.cross_run = 0;
+                state.cross_latched = 1;
+                if (++state.crosses >= CROSS_STOP_COUNT) {
+                    state.finished = 1;
+                    state.lap_ms = now - state.started_at;
+                    follow_stop();
+                    beep(300);
+                    return;
+                }
+            }
+        }
+        state.pd_valid = 0;
+        drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
+        return;
+    }
+
+    /* 离开十字：窄线才解锁 */
     if (state.cross_latched && count <= 2) {
         if (++state.cross_clear >= CROSS_CLEAR_FRAMES) {
             state.cross_latched = 0;
             state.cross_clear = 0;
         }
-    } else {
+    }
+    else {
         state.cross_clear = 0;
     }
-
-    if (cross || count == 8) {
-        state.pd_valid = 0;
-        i = cross ? CROSS_PWM : STRAIGHT_PWM;
-        drive(i, i, SLEW_NORMAL);
-        return;
-    }
-
 
     /* ---------- 直道 / 弯道模式切换（多边形：先内后外） ----------
      * 居中 = X4 和 X5 都亮；一开始转弯，只会其中一颗亮
@@ -352,35 +381,16 @@ void follow_tick(int ms)
             }
         }
 
-        /* X3 与 X6 同时亮 → 锁住当前速度 0.3s（跨过 X1/X8 的转弯动作，
-         * 避免被误判成十字） */
-        if ((m & 0x24U) == 0x24U) {
-            state.x36_left = (state.left == 0 && state.right == 0)
-                             ? STRAIGHT_PWM : state.left;
-            state.x36_right = (state.left == 0 && state.right == 0)
-                              ? STRAIGHT_PWM : state.right;
-            state.x36_until = now + X36_HOLD_MS;
+        /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
+        {
+            int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
 
-            /* 跳过这次 X1/X8 的反转：清掉它的 200ms 计时 */
-            state.ext_side = 0;
-            state.rev_pending = 0;
-            state.rev_until = 0;
-
-            drive(state.x36_left, state.x36_right, SLEW_NORMAL);
-            return;
+            state.left = base + rsum - ldec;
+            state.right = base + lsum - rdec;
         }
-        else {
-            /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
-            {
-                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
 
-                state.left = base + rsum - ldec;
-                state.right = base + lsum - rdec;
-            }
-
-            if (state.left < 0)  state.left = 0;
-            if (state.right < 0) state.right = 0;
-        }
+        if (state.left < 0)  state.left = 0;
+        if (state.right < 0) state.right = 0;
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
