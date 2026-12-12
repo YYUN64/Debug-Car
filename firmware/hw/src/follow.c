@@ -71,7 +71,8 @@ enum {
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     RIGHT_TRIM_PWM = 0,      /* 右轮补速（先归零：查表对称化后补偿反而造成来回摆） */
     LEFT_TRIM_PWM = 0,       /* 左轮减速 */
-    REV_PWM = 300,            /* 原地转的力度（恢复 300：问题不是力度，是开始得太晚） */
+    REV_PWM = 300,            /* 原地转的力度 */
+    REV_MAX_MS = 300,         /* 硬上限：最多转这么久，防止漏检一直转到 180° */
     COUNTER_MS = 40,          /* 直角转完反打一下（70 太猛，转完反而晃） */
     COUNTER_PWM = 160,        /* 反打的力度（220 太大） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -264,14 +265,16 @@ void follow_tick(int ms)
     /* 反转保持中：左转（X1 触发）转到 X4 亮退出；右转（X8 触发）转到 X5 亮退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int exit_bit = (state.rev_side > 0) ? REV_EXIT_LEFT : REV_EXIT_RIGHT;
-        int done = (rm & exit_bit);
+        /* 退出窗口放宽：左转看 X4/X5/X6，右转看 X3/X4/X5。
+         * 单看一路时，快转下那一两拍很容易被漏采，结果一路转到 180°。 */
+        unsigned exit_mask = (state.rev_side > 0) ? 0x38U : 0x1CU;
+        int done = (rm & exit_mask);
 
         /* 边沿触发：反转开始时 X4/X5 可能本来就亮着（宽线/车还在线上），
          * 那样下一拍就判"到位"，只转 20ms 就停，接着反打——车被来回拽。
          * 所以必须先看到退出探头灭一次，之后它再亮才算转到位。 */
         if (!state.rev_armed) {
-            if ((rm & exit_bit) == 0U) {
+            if ((rm & exit_mask) == 0U) {
                 state.rev_armed = 1;
             }
             else if ((now - state.rev_started) > 400) {
@@ -292,6 +295,12 @@ void follow_tick(int ms)
         if (state.rev_stop_at != 0
             && (int32_t)(state.rev_stop_at - now) <= 0) {
             state.rev_stop_at = 0;
+            done = 1;
+        }
+
+        /* 硬上限：漏检/图案异常时也不能一直转（否则就是 180°） */
+        if ((now - state.rev_started) > REV_MAX_MS) {
+            state.rev_armed = 1;
             done = 1;
         }
 
