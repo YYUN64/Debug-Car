@@ -73,7 +73,7 @@ enum {
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 550,  /* 岛内差速拐的外侧轮（800 太猛会把车甩偏） */
+    ISLAND_TURN_FAST = 800,  /* 岛内差速拐的外侧轮（实测 800 没问题） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
@@ -620,6 +620,7 @@ void follow_tick(int ms)
                     /* 出岛拐完 300ms 内不许反转：落地那一刻 X4/X5 常是灭的，
                      * 不挡的话"中线全灭立即反转"会立刻把车拉回岛里。 */
                     state.rev_cool_until = state.junction_until + 300;
+                    state.island_turn_until = 0;   /* 锁死：下岛瞬间掐掉残留的差速拐 */
                     state.clear_since = 0;
                     state.seq_state = 0;
                     state.dseq_state = 0;
