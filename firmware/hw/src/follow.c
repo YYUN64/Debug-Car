@@ -71,8 +71,8 @@ enum {
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     RIGHT_TRIM_PWM = 0,      /* 右轮补速（先归零：查表对称化后补偿反而造成来回摆） */
     LEFT_TRIM_PWM = 0,       /* 左轮减速 */
-    COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
-    COUNTER_PWM = 220,        /* 反打的力度 */
+    COUNTER_MS = 40,          /* 直角转完反打一下（70 太猛，转完反而晃） */
+    COUNTER_PWM = 160,        /* 反打的力度（220 太大） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
@@ -721,8 +721,8 @@ void follow_tick(int ms)
         static const int k_inc[8]     = { 0, 85, 60, 95, 95, 80, 110, 0 };
         static const int k_dec[8]     = { 0, 50, 65, 40, 40, 135, 110, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
-        static const int k_inc_curve[8] = { 0, 155, 120, 150, 150, 160, 200, 0 };
-        static const int k_dec_curve[8] = { 0, 70, 85, 60, 60, 135, 120, 0 };
+        static const int k_inc_curve[8] = { 0, 130, 100, 125, 150, 160, 200, 0 };
+        static const int k_dec_curve[8] = { 0, 60, 70, 50, 60, 135, 120, 0 };
         const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
         const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
         int lsum = 90;
