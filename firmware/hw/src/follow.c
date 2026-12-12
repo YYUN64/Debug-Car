@@ -598,10 +598,15 @@ void follow_tick(int ms)
 
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
-            int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : STRAIGHT_PWM;
+            /* 只要线还压在中间才继续直走；线一偏（到弯了）立刻交回循迹，
+             * 否则上岛后的第一个 120° 弯会被这段强制直行"吃掉"。 */
+            if ((m & 0x18U) != 0U) {
+                int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : STRAIGHT_PWM;
 
-            drive(sp, sp, SLEW_NORMAL);   /* 拐完强制直走 */
-            return;
+                drive(sp, sp, SLEW_NORMAL);   /* 拐完强制直走 */
+                return;
+            }
+            state.straight_until = 0;
         }
 
         if ((int32_t)(state.junction_until - now) > 0) {
