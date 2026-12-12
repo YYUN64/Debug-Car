@@ -70,7 +70,7 @@ enum {
     AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线单独提速（340 -> 480，冲得快一点） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
-    JUNCTION_LEFT = 520,     /* 右拐：左轮正转（480 还不够利索，再提） */
+    JUNCTION_LEFT = 800,     /* 右拐：左轮正转（520 还不够快，直接拉到 800） */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
     ISLAND_TURN_FAST = 360,  /* 差速拐的外侧轮（280 -> 360，拐得快一点） */
@@ -965,6 +965,7 @@ void follow_tick(int ms)
          * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
          * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
         if (state.in_island && state.dseq_state == 0
+            && !state.need_clear
             && (int32_t)(state.junction_until - now) <= 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
             /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
