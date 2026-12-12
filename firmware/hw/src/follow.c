@@ -27,7 +27,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 20,      /* 最外侧亮起后延迟多久才反转（45 还是转过头，收到 20） */
+    REV_DELAY_MS = 45,      /* 最外侧亮起后延迟多久才反转（45 还是转过头，收到 20） */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 280,      /* 直线基速（220 -> 250 -> 280，逐步提） */
@@ -67,7 +67,7 @@ enum {
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
-    REV_STOP_DELAY_MS = 50,  /* 满足退出条件后再转 50ms 才停转（然后反打） */
+    REV_STOP_DELAY_MS = 20,  /* 满足退出条件后再转 20ms 才停转（然后反打） */
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     RIGHT_TRIM_PWM = 0,      /* 右轮补速（先归零：查表对称化后补偿反而造成来回摆） */
     LEFT_TRIM_PWM = 0,       /* 左轮减速 */
@@ -179,6 +179,17 @@ static void drive(int left, int right, int step)
     motor_set(out_left, out_right);
 }
 
+/* 立刻打到目标，不经斜率：直角反转和"反打"必须瞬间完成，
+ * 走斜率的话从 +300 降到 -300 要 85ms，这段时间车还在往前冲，
+ * 表现就是"一个轮前进、一个轮停住"，转不起来。
+ */
+static void drive_now(int left, int right)
+{
+    out_left = clamp(left, -PWM_MAX, PWM_MAX);
+    out_right = clamp(right, -PWM_MAX, PWM_MAX);
+    motor_set(out_left, out_right);
+}
+
 void follow_start(void)
 {
     follow_stop();
@@ -270,7 +281,7 @@ void follow_tick(int ms)
         }
 
         if (done == 0U) {
-            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
+            drive_now(state.rev_left, state.rev_right);
             return;
         }
 
@@ -294,7 +305,7 @@ void follow_tick(int ms)
 
     /* 直角转正：反打一小下，把残余角速度刹住 */
     if ((int32_t)(state.counter_until - now) > 0) {
-        drive(state.counter_left, state.counter_right, SLEW_TURN);
+        drive_now(state.counter_left, state.counter_right);
         return;
     }
 
