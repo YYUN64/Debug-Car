@@ -69,6 +69,7 @@ enum {
     EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
     REV_STOP_DELAY_MS = 50,  /* 满足退出条件后再转 50ms 才停转（然后反打） */
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
+    RIGHT_TRIM_PWM = 14,     /* 右轮补速：右轮偏慢、直线走不直，按 280 的 5% 补 */
     COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -776,6 +777,9 @@ void follow_tick(int ms)
             if (state.left < 0)  state.left = 0;
             if (state.right < 0) state.right = 0;
         }
+
+        /* 右轮偏慢，直线会往左偏；补 5%（280 * 5% ≈ 14）。 */
+        state.right += RIGHT_TRIM_PWM;
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
