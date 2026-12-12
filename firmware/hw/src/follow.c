@@ -27,7 +27,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 80,      /* 最外侧亮起后延迟多久才反转；十字靠立即撤销草稿，不靠拖长它 */
+    REV_DELAY_MS = 35,      /* 草稿等待（80ms x 0.4m/s ≈ 32mm，冲出去的主要来源） */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 280,      /* 直线基速（220 -> 250 -> 280，逐步提） */
@@ -81,6 +81,9 @@ enum {
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
     TURN_INNER_PWM = 0,      /* 弧线转弯：内轮停住（半径≈半轮距；130 的半径太大，冲出去） */
     TURN_OUTER_PWM = 460,    /* 弧线转弯：外轮 */
+    DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
+    REV_MIN_EXIT_MS = 60,    /* 起转后这么久内不认退出，防止第一帧就退 */
+    REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -97,6 +100,7 @@ static struct {
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
+    uint32_t rev_started;    /* 这次弧线开始的时刻 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
     int rev_discard;         /* 等待期间读到 X3==X6，到点后丢弃 */
     uint32_t rev_at;         /* 请求提交时刻 */
@@ -241,6 +245,16 @@ void follow_tick(int ms)
         int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
                                         : (rm & REV_EXIT_RIGHT);
 
+        /* 起转的前 60ms 一律不认退出：弧线刚开始时线往往还压在 X4/X5 上，
+         * 不屏蔽就会第一帧就"到位"，车只转了一点点。 */
+        if ((now - state.rev_started) < REV_MIN_EXIT_MS) {
+            done = 0;
+        }
+        /* 兜底：最多转 500ms，找不到退出点也不能画大圈 */
+        if ((now - state.rev_started) > REV_MAX_MS) {
+            done = 1;
+        }
+
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
@@ -351,11 +365,12 @@ void follow_tick(int ms)
             }
             else {
                 state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
+                state.rev_started = now;
                 state.pd_valid = 0;   /* 微分从零重新开始，别把转之前的旧账带进来 */
             }
         }
         else {
-            drive(290, 290, SLEW_NORMAL);   /* 等待中：锁 220/220 */
+            drive(DRAFT_PWM, DRAFT_PWM, SLEW_NORMAL);   /* 等待期先减速，别直冲 */
             return;
         }
     }
