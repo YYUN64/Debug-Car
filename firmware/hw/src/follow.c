@@ -548,8 +548,6 @@ void follow_tick(int ms)
 
             /* 下岛序列：X1→X2→X3 依次新亮（只在岛上判） */
             {
-                unsigned fresh = state.fresh;
-
                 if (state.in_island && !state.cross_lock) {
                     /* 电平集齐：700ms 内 X1/X2/X3 都亮过就算（顺序无关）。
                      * 用"新亮"边沿要求严格顺序，斜着出岛或抖动就永远凑不齐。 */
