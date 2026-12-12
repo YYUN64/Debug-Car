@@ -591,7 +591,10 @@ void follow_tick(int ms)
             }
         }
 
-        if ((int32_t)(state.island_turn_until - now) > 0) {
+        /* 差速拐必须让位给"上/下岛拐弯"：上岛触发时 X8 正亮，
+         * 不挡的话它会把 480/-200 的上岛拐整个盖掉。 */
+        if ((int32_t)(state.island_turn_until - now) > 0
+            && (int32_t)(state.junction_until - now) <= 0) {
             drive(state.island_turn_l, state.island_turn_r, 1000);  /* 大 step = 瞬发 */
             return;
         }
@@ -954,6 +957,7 @@ void follow_tick(int ms)
          * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
          * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
         if (state.in_island && state.dseq_state == 0
+            && (int32_t)(state.junction_until - now) <= 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
             /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
             if (m & 0x80U) {                   /* X8 → 右转：左轮原速、右轮 0 */
