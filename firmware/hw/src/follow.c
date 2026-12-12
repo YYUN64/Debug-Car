@@ -77,8 +77,8 @@ enum {
      * 原来左转等 X5(0x10)、右转等 X4(0x08)，都在中心另一侧，
      * 车身还有角速度，必然转过头；提前一路，到中线就停。
      * 还想更早：左转 0x04(X3)、右转 0x20(X6)。 */
-    REV_EXIT_LEFT  = 0x08,   /* rev_side > 0：X1 触发、原地左转 */
-    REV_EXIT_RIGHT = 0x10,   /* rev_side < 0：X8 触发、原地右转 */
+    REV_EXIT_LEFT  = 0x10,   /* 左转（X1 触发）退到 X5 */
+    REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
