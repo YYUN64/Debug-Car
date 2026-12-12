@@ -70,7 +70,7 @@ enum {
     AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线单独提速（340 -> 480，冲得快一点） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
-    JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
+    JUNCTION_LEFT = 520,     /* 右拐：左轮正转（480 还不够利索，再提） */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
     ISLAND_TURN_FAST = 360,  /* 差速拐的外侧轮（280 -> 360，拐得快一点） */
@@ -255,6 +255,25 @@ void follow_tick(int ms)
     state.fresh = m & ~state.prev_mask;
     state.prev_mask = m;
 #endif
+
+    /* ---------- 上/下岛拐弯：最高优先级 ----------
+     * 放在最前面，任何状态（X1/X8 反转、X3+X6 锁速、十字、循迹）都不能打断它。
+     * 之前它在后面，出岛拐弯会被反转/锁速抢先，表现为"下岛不利索"。
+     */
+    if ((int32_t)(state.junction_until - now) > 0) {
+        state.pd_valid = 0;
+        if ((int32_t)(now - state.junction_start) < 0) {
+            drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
+            return;
+        }
+        if (state.junction_dir > 0) {
+            drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
+        }
+        else {
+            drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);
+        }
+        return;
+    }
 
     /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
     if ((int32_t)(state.x36_until - now) > 0) {
@@ -615,20 +634,6 @@ void follow_tick(int ms)
             state.straight_until = 0;
         }
 
-        if ((int32_t)(state.junction_until - now) > 0) {
-            state.pd_valid = 0;
-            if ((int32_t)(now - state.junction_start) < 0) {
-                drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
-                return;
-            }
-            if (state.junction_dir > 0) {
-                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
-            }
-            else {
-                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);
-            }
-            return;
-        }
     }
 #endif
 
