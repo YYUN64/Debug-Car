@@ -57,7 +57,8 @@ enum {
 
     JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
     JUNCTION_IN_MS = 250,    /* 上岛拐弯持续多久（200 稍短，回 250） */
-    ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
+    ISLAND_UP_DELAY_MS = 0,     /* 上岛：序列齐了立即拐（实测这样最丝滑） */
+    ISLAND_DOWN_DELAY_MS = 250, /* 下岛：保留 250ms，动它下岛序列就不触发了 */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
@@ -519,7 +520,7 @@ void follow_tick(int ms)
                     state.down_seen = 0;
                     state.junction_dir = 1;
                     state.junction_ms = JUNCTION_IN_MS;
-                    state.junction_start = now + ISLAND_DELAY_MS;
+                    state.junction_start = now + ISLAND_UP_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
                     state.rev_lost_at = now;
@@ -543,7 +544,7 @@ void follow_tick(int ms)
                     state.down_seen = 0;
                     state.junction_dir = 1;
                     state.junction_ms = JUNCTION_MS;
-                    state.junction_start = now + ISLAND_DELAY_MS;
+                    state.junction_start = now + ISLAND_DOWN_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
                     state.rev_lost_at = now;
