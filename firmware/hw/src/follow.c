@@ -282,6 +282,10 @@ void follow_tick(int ms)
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
         state.rev_cool_until = now + REV_COOL_MS;
 
+        /* 直角转完清零长直道计时：刚出弯的那段不算直道，别立刻提速。 */
+        state.center_ok = 0;
+        state.center_lost_at = 0;
+
         /* 反转是靠一侧轮子倒转完成的，退出时车还带着角速度。
          * 立刻朝反方向轻打一下把它刹住（"转正"），再交回循迹。 */
         if (COUNTER_MS > 0) {
