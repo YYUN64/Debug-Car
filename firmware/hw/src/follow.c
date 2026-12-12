@@ -66,9 +66,8 @@ enum {
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
     ISLAND_CLEAR_MS = 400,    /* 下岛后必须在窄线上走满这么久，才允许再上岛 */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
-    AFTER_STRAIGHT_MS = 200,  /* 出岛后强制直走的时长（200 太短，还没冲起来就交回） */
-    AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线 */
-    AFTER_STRAIGHT_UP_PWM = 480, /* 上岛拐完之后那段直线（原来用 280） */
+    AFTER_STRAIGHT_MS = 300,  /* 出岛后强制直走的时长（200 太短，还没冲起来就交回） */
+    AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线单独提速（340 -> 480，冲得快一点） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
@@ -583,7 +582,7 @@ void follow_tick(int ms)
 
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
-            int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : AFTER_STRAIGHT_UP_PWM;
+            int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : STRAIGHT_PWM;
 
             drive(sp, sp, SLEW_NORMAL);   /* 拐完强制直走 */
             return;
