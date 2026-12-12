@@ -66,7 +66,7 @@ enum {
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
-    COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
+    COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
