@@ -871,7 +871,7 @@ void follow_tick(int ms)
         /* 保底：刚才的直角草稿被"取消转弯"撤掉了，但随后 X4/X5 全灭
          * （车已经不在线上），说明那次取消是误判，把直角反转恢复回来。 */
         if (state.rev_lost_at != 0
-            && (now - state.rev_lost_at) < 250
+            && (now - state.rev_lost_at) < 1000
             && (m & 0x18U) == 0U
             && state.rev_pending == 0
             && (int32_t)(state.rev_until - now) <= 0) {
