@@ -883,9 +883,11 @@ void follow_tick(int ms)
             }
 
             if (side != 0) {
-                state.rev_pending = 1;
+                /* 直接执行，不再走草稿（车主：X4/X5 全灭就直接转）。 */
+                state.rev_pending = 0;
                 state.rev_discard = 0;
-                state.rev_at = now;
+                state.rev_until = now + 0x7FFFFFFFU;
+                state.rev_started = now;
                 if (side < 0) {
                     state.rev_left = -REV_PWM;
                     state.rev_right = REV_PWM;
