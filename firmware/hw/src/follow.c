@@ -56,7 +56,7 @@ enum {
 
 
     JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
-    JUNCTION_IN_MS = 200,    /* 上岛拐弯持续多久（250 还是转过头） */
+    JUNCTION_IN_MS = 250,    /* 上岛拐弯持续多久（200 稍短，回 250） */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
@@ -86,6 +86,7 @@ enum {
     REV_COOL_MS = 150,       /* 弧线后冷却（220 太大会吃掉连续右直角） */
     BOOST_PWM = 340,         /* 长时间居中（>2s）= 长直道，提速 */
     BOOST_AFTER_MS = 2000,   /* X4/X5 连续亮多久算长直道 */
+    CENTER_GAP_MS = 30,      /* 中间两路短暂灭掉（<30ms）不清零长直道计时 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -104,6 +105,7 @@ static struct {
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
+    uint32_t center_lost_at; /* 中间两路灭掉的时刻 */
     int center_ok;
     uint32_t rev_started;    /* 这次弧线开始的时刻 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
@@ -759,12 +761,20 @@ void follow_tick(int ms)
                 /* 长直道识别：X4/X5 连续亮 2s，说明一直贴着中线，提速。 */
                 if ((m & 0x18U) != 0U) {
                     if (!state.center_ok) {
+                        /* 短灭（<CENTER_GAP_MS）再亮时不重新计时，
+                         * 否则直道上抖一下 2s 就要重来，永远提速不了。 */
+                        if (!(state.center_lost_at != 0
+                              && (now - state.center_lost_at) < CENTER_GAP_MS)) {
+                            state.center_since = now;
+                        }
                         state.center_ok = 1;
-                        state.center_since = now;
                     }
                 }
                 else {
-                    state.center_ok = 0;
+                    if (state.center_ok) {
+                        state.center_ok = 0;
+                        state.center_lost_at = now;
+                    }
                 }
 
                 if (state.curve_mode) {
