@@ -27,7 +27,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 45,      /* 最外侧亮起后延迟多久才反转（80 太晚：车已越过顶点，要多转 10°） */
+    REV_DELAY_MS = 20,      /* 最外侧亮起后延迟多久才反转（45 还是转过头，收到 20） */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 280,      /* 直线基速（220 -> 250 -> 280，逐步提） */
@@ -678,10 +678,10 @@ void follow_tick(int ms)
         int centered = ((m & 0x18U) == 0x18U);
         int inner_off = ((m & 0x18U) != 0U) && !centered;
 
-        /* 右弯多，且 120° 弯的 mask 常常直接出现 X6/X7（跳过 X4/X5 单亮的窗口），
-         * 按老规则根本进不了弯道表。黑点偏右半且 <=2 路时，1 帧就切弯道表。
-         * 左侧不加这条：左边多是直角（走反转），提前切只会加重摆动。 */
-        if (!centered && count <= 2 && (m & 0x60U) != 0U) {
+        /* 入弯：任意侧路（X2/X3/X6/X7）出现、黑点 <=3、且没被十字锁住，
+         * 1 帧就切弯道表。原来只认 X6/X7 或"只有 X4/X5 一颗"，
+         * 窄线（18mm < 20mm 间距）下经常一路都凑不齐，几乎不触发。 */
+        if ((m & 0x66U) != 0U && count <= 3 && !state.cross_latched) {
             state.curve_in_cnt = 0;
             state.curve_out_cnt = 0;
             state.curve_mode = 1;
