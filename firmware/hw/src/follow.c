@@ -73,7 +73,7 @@ enum {
     JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 280,  /* 保持原速的那一侧（= 直道基速） */
+    ISLAND_TURN_FAST = 360,  /* 差速拐的外侧轮（280 -> 360，拐得快一点） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
@@ -211,8 +211,6 @@ void follow_start(void)
 
 void follow_stop(void)
 {
-    led1_set(0);      /* 探针复位 */
-    led2_set(0);
     state.running = 0;
     state.pd_valid = 0;
     state.left = 0;
@@ -544,7 +542,6 @@ void follow_tick(int ms)
                     && state.seq_state == 5
                     && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 1;
-                    led1_set(1);          /* 探针：LED1 亮 = 真的上了岛 */
                     state.islands_up++;
                     state.island_since = now;
                     state.seq_state = 0;
@@ -970,7 +967,6 @@ void follow_tick(int ms)
                 state.island_turn_l = ISLAND_TURN_FAST;
                 state.island_turn_r = ISLAND_TURN_SLOW;
                 state.island_turn_until = now + ISLAND_TURN_MS;
-                led2_set(1);          /* 探针：LED2 亮 = 差速拐执行了 */
             }
         }
 
