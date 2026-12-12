@@ -74,7 +74,7 @@ enum {
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
     ISLAND_TURN_FAST = 360,  /* 外轮（略快） */
-    ISLAND_TURN_SLOW = 0;    /* 内轮停住 */
+    ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
@@ -587,7 +587,7 @@ void follow_tick(int ms)
         }
 
         if ((int32_t)(state.island_turn_until - now) > 0) {
-            drive_now(state.island_turn_l, state.island_turn_r);
+            drive(state.island_turn_l, state.island_turn_r, 1000);  /* 大 step = 瞬发 */
             return;
         }
 
