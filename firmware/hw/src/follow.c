@@ -64,7 +64,7 @@ enum {
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
-    ISLAND_CLEAR_MS = 800,    /* 下岛后必须在窄线上走满这么久，才允许再上岛 */
+    ISLAND_CLEAR_MS = 350,    /* 下岛后窄线清场时间（800 会把第二个岛锁死） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 400,  /* 出岛后强制直走的时长（300 还不够长） */
     AFTER_STRAIGHT_PWM = 680, /* 出岛后那段直线（480 -> 680，再快） */
@@ -73,7 +73,7 @@ enum {
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 800,  /* 岛内差速拐的外侧轮（360 不够快，直接 800） */
+    ISLAND_TURN_FAST = 550,  /* 岛内差速拐的外侧轮（800 太猛会把车甩偏） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
@@ -551,18 +551,16 @@ void follow_tick(int ms)
                 unsigned fresh = state.fresh;
 
                 if (state.in_island && !state.cross_lock) {
-                    /* 用顺序 if 而不是 else-if：高速下 X1/X2/X3 可能同一拍全亮，
-                     * 每拍只推一格会永远卡在第一格（下不了岛）。 */
-                    if (state.dseq_state == 0) {
-                        if (fresh & 0x01U) { state.dseq_state = 1; state.seq_t = now; }
+                    /* 电平集齐：700ms 内 X1/X2/X3 都亮过就算（顺序无关）。
+                     * 用"新亮"边沿要求严格顺序，斜着出岛或抖动就永远凑不齐。 */
+                    if ((m & 0x07U) != 0U) {
+                        if (state.dseq_state == 0) {
+                            state.seq_t = now;
+                        }
+                        state.dseq_state |= (int)(m & 0x07U);
                     }
-                    if (state.dseq_state == 1) {
-                        if (m & 0x02U) { state.dseq_state = 2; state.seq_t = now; }
-                    }
-                    if (state.dseq_state == 2) {
-                        if (m & 0x04U) { state.dseq_state = 3; state.seq_t = now; }
-                    }
-                    if (state.dseq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
+                    if (state.dseq_state != 0
+                        && (now - state.seq_t) > SEQ_WINDOW_MS) {
                         state.dseq_state = 0;
                     }
                 }
@@ -615,12 +613,15 @@ void follow_tick(int ms)
             }
             else {
                 if ((now - state.island_since) >= ISLAND_MIN_MS
-                    && state.dseq_state == 3
+                    && state.dseq_state == 7
                     && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 0;
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
                     state.need_clear = 1;      /* 必须先离开岛口 */
+                    /* 出岛拐完 300ms 内不许反转：落地那一刻 X4/X5 常是灭的，
+                     * 不挡的话"中线全灭立即反转"会立刻把车拉回岛里。 */
+                    state.rev_cool_until = state.junction_until + 300;
                     state.clear_since = 0;
                     state.seq_state = 0;
                     state.dseq_state = 0;
