@@ -110,6 +110,7 @@ static struct {
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
+    int last_side;           /* 最后看到的线在哪边：-1 左 / +1 右 */
     uint32_t rev_lost_at;    /* 草稿被"取消转弯"取消的时刻（用于恢复） */
     int rev_lost_side;
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
@@ -700,6 +701,27 @@ void follow_tick(int ms)
         state.cross_run = 0;
         state.cross_clear = 0;
 
+        /* 全部探头灭 = 彻底丢线：立即朝"最后看到线的方向"原地反转找回。 */
+        if (!state.in_island && state.last_side != 0
+            && (int32_t)(state.junction_until - now) <= 0
+            && (int32_t)(state.rev_until - now) <= 0
+            && (int32_t)(state.rev_cool_until - now) <= 0) {
+            state.rev_pending = 0;
+            state.rev_discard = 0;
+            state.rev_until = now + 0x7FFFFFFFU;
+            state.rev_started = now;
+            if (state.last_side < 0) {
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
+                state.rev_side = 1;
+            }
+            else {
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
+                state.rev_side = -1;
+            }
+        }
+
         state.left = STRAIGHT_PWM;
         state.right = STRAIGHT_PWM;
         motor_set(state.left, state.right);
@@ -941,12 +963,14 @@ void follow_tick(int ms)
             state.ext_side = 0;
         }
         else if (m & 0x01U) {
+            state.last_side = -1;
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
             }
         }
         else if (m & 0x80U) {
+            state.last_side = 1;
             if (state.ext_side != 1) {
                 state.ext_side = 1;
                 state.ext_since = now;
