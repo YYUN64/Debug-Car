@@ -71,6 +71,7 @@ enum {
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     RIGHT_TRIM_PWM = 0,      /* 右轮补速（先归零：查表对称化后补偿反而造成来回摆） */
     LEFT_TRIM_PWM = 0,       /* 左轮减速 */
+    REV_PWM = 240,            /* 原地转的力度（300 太猛，退出时角速度大、转过头） */
     COUNTER_MS = 40,          /* 直角转完反打一下（70 太猛，转完反而晃） */
     COUNTER_PWM = 160,        /* 反打的力度（220 太大） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -864,13 +865,13 @@ void follow_tick(int ms)
             state.rev_at = now;
 
             if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
-                state.rev_left = -300;
-                state.rev_right = 300;
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
                 state.rev_side = 1;
             }
             else {                               /* X8 → 右轮反转，原地右转 */
-                state.rev_left = 300;
-                state.rev_right = -300;
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
                 state.rev_side = -1;
             }
         }
