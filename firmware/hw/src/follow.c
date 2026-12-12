@@ -66,6 +66,7 @@ enum {
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
+    EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
     COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -126,6 +127,7 @@ static struct {
     uint32_t seq_t;               /* 上一步的时刻 */
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     uint32_t counter_until;       /* 直角转完"反打一下"到什么时候 */
+    int ext_run;                  /* 最外侧连续亮的帧数 */
     int counter_left, counter_right;
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
@@ -784,21 +786,27 @@ void follow_tick(int ms)
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
+                state.ext_run = 0;
             }
+            if (state.ext_run < EXT_FRAMES) state.ext_run++;
         }
         else if (m & 0x80U) {
             if (state.ext_side != 1) {
                 state.ext_side = 1;
                 state.ext_since = now;
+                state.ext_run = 0;
             }
+            if (state.ext_run < EXT_FRAMES) state.ext_run++;
         }
         else {
             state.ext_side = 0;
+            state.ext_run = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
-        if (state.ext_side != 0 && state.rev_pending == 0
+        if (state.ext_side != 0 && state.ext_run >= EXT_FRAMES
+            && state.rev_pending == 0
             && (int32_t)(state.junction_until - now) <= 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
