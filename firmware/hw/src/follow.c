@@ -63,7 +63,8 @@ enum {
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
-    ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口（原来 800ms 会立刻又被判上岛） */
+    ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
+    ISLAND_CLEAR_MS = 400,    /* 下岛后必须在窄线上走满这么久，才允许再上岛 */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 300,  /* 出岛后强制直走的时长（200 太短，还没冲起来就交回） */
     AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线单独提速（340 -> 480，冲得快一点） */
@@ -151,6 +152,8 @@ static struct {
     int junction_ms;              /* 这次拐多久（上岛 / 下岛不同） */
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
     int in_island;                /* 1 = 已经在岛上（上过岛才允许判下岛） */
+    int need_clear;               /* 下岛后必须先在窄线上走一段，才允许再上岛 */
+    uint32_t clear_since;
 
 
     uint32_t started_at, last_tick, lap_ms;
@@ -505,8 +508,23 @@ void follow_tick(int ms)
                 }
             }
 
+            /* 下岛之后要先在窄线上走够一段时间，确认真的离开了岛口，
+             * 否则出岛那一刻 V 型序列会立刻把车又判成"上岛"。 */
+            if (state.need_clear) {
+                if (narrow_center) {
+                    if (state.clear_since == 0) state.clear_since = now;
+                    if ((now - state.clear_since) > ISLAND_CLEAR_MS) {
+                        state.need_clear = 0;
+                    }
+                }
+                else {
+                    state.clear_since = 0;
+                }
+            }
+
             if (!state.in_island) {
-                if (state.wides >= ISLAND_START_CROSSES
+                if (!state.need_clear
+                    && state.wides >= ISLAND_START_CROSSES
                     && (int32_t)(state.exit_cool_until - now) <= 0
                     && (int32_t)(state.junction_until - now) <= 0
                     && state.seq_state == 5
@@ -537,6 +555,8 @@ void follow_tick(int ms)
                     state.in_island = 0;
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
+                    state.need_clear = 1;      /* 必须先离开岛口 */
+                    state.clear_since = 0;
                     state.seq_state = 0;
                     state.dseq_state = 0;
                     state.runup = 0;
