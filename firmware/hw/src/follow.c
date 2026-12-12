@@ -75,7 +75,7 @@ enum {
     COUNTER_MS = 40,          /* 直角转完反打一下（70 太猛，转完反而晃） */
     COUNTER_PWM = 160,        /* 反打的力度（220 太大） */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
-    JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
+    JUNCTION_RIGHT = -200,   /* 右拐：右轮反转（-120 贴着电机死区，轮子会卡住嗡嗡抖） */
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
 
@@ -573,11 +573,13 @@ void follow_tick(int ms)
                 drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
                 return;
             }
+            /* 拐弯用瞬发：走斜率会从当前值慢慢爬过 0~110 的电机死区，
+             * 那一段轮子只嗡嗡响不转，表现为"停住 + 抖"。 */
             if (state.junction_dir > 0) {
-                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
+                drive_now(JUNCTION_LEFT, JUNCTION_RIGHT);
             }
             else {
-                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);
+                drive_now(JUNCTION_RIGHT, JUNCTION_LEFT);
             }
             return;
         }
