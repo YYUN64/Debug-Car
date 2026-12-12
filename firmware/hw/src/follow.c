@@ -64,16 +64,16 @@ enum {
     PATTERN_FRAMES = 3,       /* 分离双线图案要连续 15ms 才算 */
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
-    ISLAND_CLEAR_MS = 400,    /* 下岛后必须在窄线上走满这么久，才允许再上岛 */
+    ISLAND_CLEAR_MS = 800,    /* 下岛后必须在窄线上走满这么久，才允许再上岛 */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 300,  /* 出岛后强制直走的时长（200 太短，还没冲起来就交回） */
     AFTER_STRAIGHT_PWM = 480, /* 出岛后那段直线单独提速（340 -> 480，冲得快一点） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
-    JUNCTION_LEFT = 800,     /* 右拐：左轮正转（520 还不够快，直接拉到 800） */
+    JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 360,  /* 差速拐的外侧轮（280 -> 360，拐得快一点） */
+    ISLAND_TURN_FAST = 800,  /* 岛内差速拐的外侧轮（360 不够快，直接 800） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
