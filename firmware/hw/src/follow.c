@@ -976,6 +976,30 @@ void follow_tick(int ms)
             }
         }
 
+        /* 中线全灭（X4/X5 都不亮）+ 外侧压线：立即转，不等草稿延迟。
+         * 车主的要求：X4X5 全灭就马上拐。 */
+        if (state.ext_side != 0 && !state.in_island
+            && (m & 0x18U) == 0U
+            && state.rev_pending == 0
+            && (int32_t)(state.rev_until - now) <= 0
+            && (int32_t)(state.junction_until - now) <= 0
+            && (int32_t)(state.rev_cool_until - now) <= 0) {
+            state.rev_until = now + 0x7FFFFFFFU;
+            state.rev_started = now;
+            state.rev_pending = 0;
+            state.rev_discard = 0;
+            if (state.ext_side < 0) {
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
+                state.rev_side = 1;
+            }
+            else {
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
+                state.rev_side = -1;
+            }
+        }
+
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
         if (state.ext_side != 0 && state.rev_pending == 0
             && !state.in_island                /* 岛上不反转，六边形靠差速走 */
