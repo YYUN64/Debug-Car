@@ -64,8 +64,8 @@ enum {
     ISLAND_MIN_MS = 2000,     /* 进岛后至少待 2s 才允许判出岛 */
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口（原来 800ms 会立刻又被判上岛） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
-    AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
-    AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
+    AFTER_STRAIGHT_MS = 300,  /* 出岛后强制直走的时长（200 太短，还没冲起来就交回） */
+    AFTER_STRAIGHT_PWM = 420, /* 出岛后那段直线单独提速（340 -> 420，冲得快一点） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
