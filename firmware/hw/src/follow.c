@@ -85,7 +85,7 @@ enum {
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
     REV_COOL_MS = 150,       /* 弧线后冷却（220 太大会吃掉连续右直角） */
     BOOST_DELTA = 60,        /* 长直道提速：两轮各加 60（280 -> 340） */
-    BOOST_AFTER_MS = 2000,   /* X4/X5 连续亮多久算长直道 */
+    BOOST_AFTER_MS = 1000,   /* X4/X5 连续亮多久算长直道（2s -> 1s，更快提速） */
     CENTER_GAP_MS = 30,      /* 中间两路短暂灭掉（<30ms）不清零长直道计时 */
 
     CROSS_ENTER_FRAMES = 3,
