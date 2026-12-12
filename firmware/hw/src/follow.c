@@ -84,6 +84,7 @@ enum {
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 60,    /* 起转后这么久内不认退出，防止第一帧就退 */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
+    REV_COOL_MS = 220,       /* 弧线结束后冷却，防止同一处连转两次（抖动） */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -100,6 +101,7 @@ static struct {
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
+    uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
     uint32_t rev_started;    /* 这次弧线开始的时刻 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
     int rev_discard;         /* 等待期间读到 X3==X6，到点后丢弃 */
@@ -262,6 +264,7 @@ void follow_tick(int ms)
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */
+        state.rev_cool_until = now + REV_COOL_MS;
 
         /* 反转是靠一侧轮子倒转完成的，退出时车还带着角速度。
          * 立刻朝反方向轻打一下把它刹住（"转正"），再交回循迹。 */
@@ -816,7 +819,8 @@ void follow_tick(int ms)
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
         if (state.ext_side != 0 && state.rev_pending == 0
-            && (int32_t)(state.junction_until - now) <= 0) {
+            && (int32_t)(state.junction_until - now) <= 0
+            && (int32_t)(state.rev_cool_until - now) <= 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
             state.rev_at = now;
