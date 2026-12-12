@@ -668,7 +668,15 @@ void follow_tick(int ms)
         int centered = ((m & 0x18U) == 0x18U);
         int inner_off = ((m & 0x18U) != 0U) && !centered;
 
-        if (inner_off) {
+        /* 右弯多，且 120° 弯的 mask 常常直接出现 X6/X7（跳过 X4/X5 单亮的窗口），
+         * 按老规则根本进不了弯道表。黑点偏右半且 <=2 路时，1 帧就切弯道表。
+         * 左侧不加这条：左边多是直角（走反转），提前切只会加重摆动。 */
+        if (!centered && count <= 2 && (m & 0x60U) != 0U) {
+            state.curve_in_cnt = 0;
+            state.curve_out_cnt = 0;
+            state.curve_mode = 1;
+        }
+        else if (inner_off) {
             state.curve_out_cnt = 0;
             if (state.curve_in_cnt < 2) {
                 state.curve_in_cnt++;
