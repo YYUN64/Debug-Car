@@ -73,7 +73,7 @@ enum {
     JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 360,  /* 外轮（略快） */
+    ISLAND_TURN_FAST = 280,  /* 保持原速的那一侧（= 直道基速） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
@@ -945,19 +945,21 @@ void follow_tick(int ms)
             state.rev_lost_side = 0;
         }
 
-        /* 岛上遇到 X1/X8：不反转，改成"外轮略快、内轮停住"的差速拐一下。 */
-        if (state.in_island && state.ext_side != 0
-            && state.dseq_state == 0
+        /* 岛上遇到 X1/X8：不反转，改成"一侧保持原速、另一侧归零"的差速拐。
+         * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
+         * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
+        if (state.in_island && state.dseq_state == 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
-            if (state.ext_side < 0) {          /* X1 → 左转：右轮快、左轮停 */
+            if (m & 0x01U) {                   /* X1 → 左转：左轮 0、右轮原速 */
                 state.island_turn_l = ISLAND_TURN_SLOW;
                 state.island_turn_r = ISLAND_TURN_FAST;
+                state.island_turn_until = now + ISLAND_TURN_MS;
             }
-            else {                             /* X8 → 右转：左轮快、右轮停 */
+            else if (m & 0x80U) {              /* X8 → 右转：左轮原速、右轮 0 */
                 state.island_turn_l = ISLAND_TURN_FAST;
                 state.island_turn_r = ISLAND_TURN_SLOW;
+                state.island_turn_until = now + ISLAND_TURN_MS;
             }
-            state.island_turn_until = now + ISLAND_TURN_MS;
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
