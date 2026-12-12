@@ -68,7 +68,7 @@ enum {
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
-    JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
+    JUNCTION_LEFT = 430,     /* 右拐：左轮正转（380 偏慢，上岛吃不到斜边） */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
@@ -84,7 +84,7 @@ enum {
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
     REV_COOL_MS = 150,       /* 弧线后冷却（220 太大会吃掉连续右直角） */
-    BOOST_PWM = 340,         /* 长时间居中（>2s）= 长直道，提速 */
+    BOOST_DELTA = 60,        /* 长直道提速：两轮各加 60（280 -> 340） */
     BOOST_AFTER_MS = 2000,   /* X4/X5 连续亮多久算长直道 */
     CENTER_GAP_MS = 30,      /* 中间两路短暂灭掉（<30ms）不清零长直道计时 */
 
@@ -780,10 +780,6 @@ void follow_tick(int ms)
                 if (state.curve_mode) {
                     base = STRAIGHT_PWM * 80 / 100;
                 }
-                else if (state.center_ok
-                         && (now - state.center_since) > BOOST_AFTER_MS) {
-                    base = BOOST_PWM;
-                }
                 else {
                     base = STRAIGHT_PWM;
                 }
@@ -794,6 +790,14 @@ void follow_tick(int ms)
 
             if (state.left < 0)  state.left = 0;
             if (state.right < 0) state.right = 0;
+        }
+
+        /* 长直道提速：两轮同时加同一个量，差速不变。
+         * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
+        if (state.center_ok
+            && (now - state.center_since) > BOOST_AFTER_MS) {
+            state.left  += BOOST_DELTA;
+            state.right += BOOST_DELTA;
         }
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
