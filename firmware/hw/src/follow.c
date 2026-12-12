@@ -79,8 +79,7 @@ enum {
      * 还想更早：左转 0x04(X3)、右转 0x20(X6)。 */
     REV_EXIT_LEFT  = 0x10,   /* 左转（X1 触发）退到 X5 */
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
-    TURN_INNER_PWM = 0,      /* 弧线转弯：内轮停住（半径≈半轮距；130 的半径太大，冲出去） */
-    TURN_OUTER_PWM = 430,    /* 弧线转弯：外轮（460 太猛，起步第一个弯会转过头） */
+    REV_PWM = 300,           /* 原地反转的力度 */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -855,16 +854,16 @@ void follow_tick(int ms)
             state.rev_discard = 0;
             state.rev_at = now;
 
-            /* 不再原地反转，改成"一定半径的弧线"：两轮都前进，
-             * 内轮慢、外轮快，边跑边转，不把车停下来。 */
-            if (state.ext_side == -1) {          /* X1 → 左转 */
-                state.rev_left = TURN_INNER_PWM;
-                state.rev_right = TURN_OUTER_PWM;
+            /* 回到"原地反转"：一侧轮子倒转，转得准、半径最小。
+             * 弧线版本（两轮都前进）参数太难调，已放弃。 */
+            if (state.ext_side == -1) {          /* X1 → 左轮倒转，原地左转 */
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
                 state.rev_side = 1;
             }
-            else {                               /* X8 → 右转 */
-                state.rev_left = TURN_OUTER_PWM;
-                state.rev_right = TURN_INNER_PWM;
+            else {                               /* X8 → 右轮倒转，原地右转 */
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
                 state.rev_side = -1;
             }
         }
