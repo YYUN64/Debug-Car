@@ -549,8 +549,11 @@ void follow_tick(int ms)
 
             /* 下岛序列：X1→X2→X3 依次新亮（只在岛上判） */
             {
-                if (state.in_island && !state.cross_lock) {
+                if (state.in_island && !state.cross_lock
+                    && (now - state.island_since) >= ISLAND_MIN_MS) {
                     /* 电平集齐：700ms 内 X1/X2/X3 都亮过就算（顺序无关）。
+                     * 但必须进岛满 ISLAND_MIN_MS 才开始收：进岛那一下会扫过
+                     * X1~X3，否则会立刻锁死 dseq，把岛内差速拐全挡住。 */
                      * 用"新亮"边沿要求严格顺序，斜着出岛或抖动就永远凑不齐。 */
                     if ((m & 0x07U) != 0U) {
                         if (state.dseq_state == 0) {
@@ -591,6 +594,7 @@ void follow_tick(int ms)
                     && (now - state.seq_t) <= SEQ_WINDOW_MS) {
                     state.in_island = 1;
                     state.islands_up++;
+                    state.dseq_state = 0;      /* 进岛那一下会扫过 X1~X3，别当成出岛 */
                     state.island_since = now;
                     state.seq_state = 0;
                     state.runup = 0;
