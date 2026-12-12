@@ -245,6 +245,10 @@ void follow_tick(int ms)
     if (elapsed < PERIOD_MS) return;
     state.last_tick = now;
 
+    /* 每拍默认恢复"滑行"；只有岛上差速拐那一拍会临时打开短接刹车。
+     * 这样任何提前 return 的分支都不会把刹车状态遗留到下一步。 */
+    motor_set_brake(0);
+
     /* 一拍只读一次灰度：fresh、mask、at_cross 必须来自同一次读数，
      * 否则两次读数之间跳变会让"新亮"和"十字"对不上。 */
     m = (unsigned)track_mask() & 0xFFU;
@@ -277,12 +281,9 @@ void follow_tick(int ms)
         }
 
         if (done == 0U) {
-            motor_set_brake(1);      /* 弧线期间：内轮 0 是短接刹车，不是滑行 */
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
         }
-
-        motor_set_brake(0);          /* 退出弧线，恢复正常滑行 */
 
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
@@ -604,8 +605,6 @@ void follow_tick(int ms)
             drive(state.island_turn_l, state.island_turn_r, 1000);  /* 大 step = 瞬发 */
             return;
         }
-        motor_set_brake(0);
-
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
             /* 只要线还压在中间才继续直走；线一偏（到弯了）立刻交回循迹，
