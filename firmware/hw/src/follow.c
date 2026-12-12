@@ -67,6 +67,7 @@ enum {
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
+    PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
@@ -729,7 +730,19 @@ void follow_tick(int ms)
         else {
             /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
             {
-                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
+                int base;
+
+                /* 提前减速：120° 弯在 X4/X5 分开之前，X3/X6 会先亮。
+                 * 等 curve_mode 生效再减已经冲出去了，所以弯肩就降速。 */
+                if (state.curve_mode) {
+                    base = STRAIGHT_PWM * 80 / 100;
+                }
+                else if ((m & 0x24U) != 0U) {
+                    base = PRE_CURVE_PWM;
+                }
+                else {
+                    base = STRAIGHT_PWM;
+                }
 
                 state.left = base + rsum - ldec;
                 state.right = base + lsum - rdec;
