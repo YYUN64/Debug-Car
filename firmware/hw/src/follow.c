@@ -681,7 +681,7 @@ void follow_tick(int ms)
      */
     {
         /* 直道参数 */
-        static const int k_inc[8]     = { 0, 120, 60, 90, 90, 60, 120, 0 };
+        static const int k_inc[8]     = { 0, 120, 80, 90, 90, 80, 120, 0 };
         static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
         static const int k_inc_curve[8] = { 0, 180, 120, 120, 120, 120, 180, 0 };
