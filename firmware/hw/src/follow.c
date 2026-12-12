@@ -27,7 +27,7 @@
 enum {
     PERIOD_MS = 5,
     REV_HOLD_MS = 1500,      /* 反转的安全上限（正常情况下由“图案变化”提前退出） */
-    REV_DELAY_MS = 45,      /* 最外侧亮起后延迟多久才反转（45 还是转过头，收到 20） */
+    REV_DELAY_MS = 80,      /* 最外侧亮起后延迟多久才反转；十字靠立即撤销草稿，不靠拖长它 */
     X36_HOLD_MS = 100,       /* X3+X6 同时亮：速度保持 100ms */
     PWM_MAX = 860,
     STRAIGHT_PWM = 280,      /* 直线基速（220 -> 250 -> 280，逐步提） */
@@ -66,17 +66,10 @@ enum {
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
-    EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
-    REV_STOP_DELAY_MS = 20,  /* 满足退出条件后再转 20ms 才停转（然后反打） */
-    PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
-    RIGHT_TRIM_PWM = 0,      /* 右轮补速（先归零：查表对称化后补偿反而造成来回摆） */
-    LEFT_TRIM_PWM = 0,       /* 左轮减速 */
-    REV_PWM = 300,            /* 原地转的力度 */
-    REV_MAX_MS = 300,         /* 硬上限：最多转这么久，防止漏检一直转到 180° */
-    COUNTER_MS = 40,          /* 直角转完反打一下（70 太猛，转完反而晃） */
-    COUNTER_PWM = 160,        /* 反打的力度（220 太大） */
+    COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
+    COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 380,     /* 右拐：左轮正转 */
-    JUNCTION_RIGHT = -200,   /* 右拐：右轮反转（-120 贴着电机死区，轮子会卡住嗡嗡抖） */
+    JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
 
@@ -133,10 +126,6 @@ static struct {
     uint32_t seq_t;               /* 上一步的时刻 */
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     uint32_t counter_until;       /* 直角转完"反打一下"到什么时候 */
-    int ext_run;                  /* 最外侧连续亮的帧数 */
-    uint32_t rev_stop_at;         /* 退出条件满足后，等到这个时刻才停转 */
-    uint32_t rev_started;         /* 反转开始的时刻 */
-    int rev_armed;                /* 退出探头先灭一次才允许判"到位" */
     int counter_left, counter_right;
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
@@ -166,31 +155,13 @@ static void beep(uint32_t duration)
     GPIOC->BSRR = 1U << 13;
 }
 
-/* 实际输出值：和"目标"分开存。
- * 原来 drive(state.left, state.right) 目标和当前值是同一个变量，
- * 差值恒为 0，斜率限幅等于没有，每次修正都瞬间阶跃砸给电机——这就是晃的根。
- */
-static int out_left = 0;
-static int out_right = 0;
-
 static void drive(int left, int right, int step)
 {
     left = clamp(left, -PWM_MAX, PWM_MAX);
     right = clamp(right, -PWM_MAX, PWM_MAX);
-    out_left += clamp(left - out_left, -step, step);
-    out_right += clamp(right - out_right, -step, step);
-    motor_set(out_left, out_right);
-}
-
-/* 立刻打到目标，不经斜率：直角反转和"反打"必须瞬间完成，
- * 走斜率的话从 +300 降到 -300 要 85ms，这段时间车还在往前冲，
- * 表现就是"一个轮前进、一个轮停住"，转不起来。
- */
-static void drive_now(int left, int right)
-{
-    out_left = clamp(left, -PWM_MAX, PWM_MAX);
-    out_right = clamp(right, -PWM_MAX, PWM_MAX);
-    motor_set(out_left, out_right);
+    state.left += clamp(left - state.left, -step, step);
+    state.right += clamp(right - state.right, -step, step);
+    motor_set(state.left, state.right);
 }
 
 void follow_start(void)
@@ -265,47 +236,11 @@ void follow_tick(int ms)
     /* 反转保持中：左转（X1 触发）转到 X4 亮退出；右转（X8 触发）转到 X5 亮退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        /* 退出窗口放宽：左转看 X4/X5/X6，右转看 X3/X4/X5。
-         * 单看一路时，快转下那一两拍很容易被漏采，结果一路转到 180°。 */
-        unsigned exit_mask = (state.rev_side > 0) ? 0x38U : 0x1CU;
-        int done = (rm & exit_mask);
-
-        /* 边沿触发：反转开始时 X4/X5 可能本来就亮着（宽线/车还在线上），
-         * 那样下一拍就判"到位"，只转 20ms 就停，接着反打——车被来回拽。
-         * 所以必须先看到退出探头灭一次，之后它再亮才算转到位。 */
-        if (!state.rev_armed) {
-            if ((rm & exit_mask) == 0U) {
-                state.rev_armed = 1;
-            }
-            else if ((now - state.rev_started) > 400) {
-                state.rev_armed = 1;   /* 兜底：400ms 还不灭就直接放行 */
-            }
-            done = 0;
-        }
-
-        /* 满足退出条件后再多转 REV_STOP_DELAY_MS 才停：
-         * 车身有惯性，立刻停会停在"还没转正"的位置。 */
-        if (done != 0U && state.rev_stop_at == 0) {
-            state.rev_stop_at = now + REV_STOP_DELAY_MS;
-        }
-        if (state.rev_stop_at != 0
-            && (int32_t)(state.rev_stop_at - now) > 0) {
-            done = 0;                   /* 还没到点，继续转 */
-        }
-        if (state.rev_stop_at != 0
-            && (int32_t)(state.rev_stop_at - now) <= 0) {
-            state.rev_stop_at = 0;
-            done = 1;
-        }
-
-        /* 硬上限：漏检/图案异常时也不能一直转（否则就是 180°） */
-        if ((now - state.rev_started) > REV_MAX_MS) {
-            state.rev_armed = 1;
-            done = 1;
-        }
+        int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
+                                        : (rm & REV_EXIT_RIGHT);
 
         if (done == 0U) {
-            drive_now(state.rev_left, state.rev_right);
+            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
         }
 
@@ -329,7 +264,7 @@ void follow_tick(int ms)
 
     /* 直角转正：反打一小下，把残余角速度刹住 */
     if ((int32_t)(state.counter_until - now) > 0) {
-        drive_now(state.counter_left, state.counter_right);
+        drive(state.counter_left, state.counter_right, SLEW_TURN);
         return;
     }
 
@@ -414,8 +349,6 @@ void follow_tick(int ms)
             }
             else {
                 state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
-                state.rev_started = now;
-                state.rev_armed = 0;
                 state.pd_valid = 0;   /* 微分从零重新开始，别把转之前的旧账带进来 */
             }
         }
@@ -599,13 +532,11 @@ void follow_tick(int ms)
                 drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
                 return;
             }
-            /* 拐弯用瞬发：走斜率会从当前值慢慢爬过 0~110 的电机死区，
-             * 那一段轮子只嗡嗡响不转，表现为"停住 + 抖"。 */
             if (state.junction_dir > 0) {
-                drive_now(JUNCTION_LEFT, JUNCTION_RIGHT);
+                drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
             }
             else {
-                drive_now(JUNCTION_RIGHT, JUNCTION_LEFT);
+                drive(JUNCTION_RIGHT, JUNCTION_LEFT, SLEW_TURN);
             }
             return;
         }
@@ -717,15 +648,7 @@ void follow_tick(int ms)
         int centered = ((m & 0x18U) == 0x18U);
         int inner_off = ((m & 0x18U) != 0U) && !centered;
 
-        /* 入弯：任意侧路（X2/X3/X6/X7）出现、黑点 <=3、且没被十字锁住，
-         * 1 帧就切弯道表。原来只认 X6/X7 或"只有 X4/X5 一颗"，
-         * 窄线（18mm < 20mm 间距）下经常一路都凑不齐，几乎不触发。 */
-        if ((m & 0x66U) != 0U && count <= 3 && !state.cross_latched) {
-            state.curve_in_cnt = 0;
-            state.curve_out_cnt = 0;
-            state.curve_mode = 1;
-        }
-        else if (inner_off) {
+        if (inner_off) {
             state.curve_out_cnt = 0;
             if (state.curve_in_cnt < 2) {
                 state.curve_in_cnt++;
@@ -758,11 +681,11 @@ void follow_tick(int ms)
      */
     {
         /* 直道参数 */
-        static const int k_inc[8]     = { 0, 85, 60, 95, 95, 80, 110, 0 };
-        static const int k_dec[8]     = { 0, 50, 65, 40, 40, 135, 110, 0 };
+        static const int k_inc[8]     = { 0, 120, 60, 90, 90, 60, 120, 0 };
+        static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
-        static const int k_inc_curve[8] = { 0, 130, 100, 125, 150, 160, 200, 0 };
-        static const int k_dec_curve[8] = { 0, 60, 70, 50, 60, 135, 120, 0 };
+        static const int k_inc_curve[8] = { 0, 180, 120, 120, 120, 120, 180, 0 };
+        static const int k_dec_curve[8] = { 0, 80, 100, 40, 40, 100, 80, 0 };
         const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
         const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
         int lsum = 90;
@@ -804,19 +727,7 @@ void follow_tick(int ms)
         else {
             /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
             {
-                int base;
-
-                /* 提前减速：120° 弯在 X4/X5 分开之前，X3/X6 会先亮。
-                 * 等 curve_mode 生效再减已经冲出去了，所以弯肩就降速。 */
-                if (state.curve_mode) {
-                    base = STRAIGHT_PWM * 80 / 100;
-                }
-                else if ((m & 0x24U) != 0U) {
-                    base = PRE_CURVE_PWM;
-                }
-                else {
-                    base = STRAIGHT_PWM;
-                }
+                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
 
                 state.left = base + rsum - ldec;
                 state.right = base + lsum - rdec;
@@ -825,10 +736,6 @@ void follow_tick(int ms)
             if (state.left < 0)  state.left = 0;
             if (state.right < 0) state.right = 0;
         }
-
-        /* 左右轮不对称：右轮偏慢、左轮偏快，直线会往左偏。 */
-        state.right += RIGHT_TRIM_PWM;
-        state.left  -= LEFT_TRIM_PWM;
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
         if (state.right > PWM_MAX) state.right = PWM_MAX;
@@ -865,48 +772,46 @@ void follow_tick(int ms)
             if (state.right > PWM_MAX) state.right = PWM_MAX;
         }
 
-        /* 最外侧亮起后延迟一小段才反转（避免瞬间误判）。
-         * 曾经这里还有一条"中间亮 + 最外侧亮 + 相邻白 = 岛口，不登记反转"的排除，
-         * 但直角弯的图案恰好就是这样，导致直角经常不触发——已删。
-         * 岛口现在靠 V 型序列识别，不需要这条了。 */
-        if (m & 0x01U) {
+        /* 补丁：最外侧亮起后【延迟 200ms】才反转（避免误判瞬间就急转）
+         * 但"两条线"的图案不登记：中间亮 + 最外侧亮 + 相邻一路是白的，
+         * 这是岛口（主线 + 斜边），不是直角弯（直角是连成一片的黑块）。 */
+        if ((m & 0x18U) != 0U
+            && (((m & 0x80U) && !(m & 0x20U))
+                || ((m & 0x01U) && !(m & 0x04U)))) {
+            state.ext_side = 0;
+        }
+        else if (m & 0x01U) {
             if (state.ext_side != -1) {
                 state.ext_side = -1;
                 state.ext_since = now;
-                state.ext_run = 0;
             }
-            if (state.ext_run < EXT_FRAMES) state.ext_run++;
         }
         else if (m & 0x80U) {
             if (state.ext_side != 1) {
                 state.ext_side = 1;
                 state.ext_since = now;
-                state.ext_run = 0;
             }
-            if (state.ext_run < EXT_FRAMES) state.ext_run++;
         }
         else {
             state.ext_side = 0;
-            state.ext_run = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
-        if (state.ext_side != 0 && state.ext_run >= EXT_FRAMES
-            && state.rev_pending == 0
+        if (state.ext_side != 0 && state.rev_pending == 0
             && (int32_t)(state.junction_until - now) <= 0) {
             state.rev_pending = 1;
             state.rev_discard = 0;
             state.rev_at = now;
 
             if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
-                state.rev_left = -REV_PWM;
-                state.rev_right = REV_PWM;
+                state.rev_left = -300;
+                state.rev_right = 300;
                 state.rev_side = 1;
             }
             else {                               /* X8 → 右轮反转，原地右转 */
-                state.rev_left = REV_PWM;
-                state.rev_right = -REV_PWM;
+                state.rev_left = 300;
+                state.rev_right = -300;
                 state.rev_side = -1;
             }
         }
