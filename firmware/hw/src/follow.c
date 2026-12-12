@@ -67,6 +67,7 @@ enum {
     AFTER_STRAIGHT_MS = 200,  /* 拐完之后再强制直走 200ms */
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     EXT_FRAMES = 3,          /* 最外侧要连续亮 15ms 才算真直角（多边形蹭一下不算） */
+    REV_STOP_DELAY_MS = 50,  /* 满足退出条件后再转 50ms 才停转（然后反打） */
     PRE_CURVE_PWM = 230,     /* 弯肩预减速：X3/X6 一亮就降到这里，别等 X4/X5 分开 */
     COUNTER_MS = 70,          /* 直角转完立刻反打一下（车主想法的"转正"），0 = 关掉 */
     COUNTER_PWM = 220,        /* 反打的力度 */
@@ -129,6 +130,7 @@ static struct {
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     uint32_t counter_until;       /* 直角转完"反打一下"到什么时候 */
     int ext_run;                  /* 最外侧连续亮的帧数 */
+    uint32_t rev_stop_at;         /* 退出条件满足后，等到这个时刻才停转 */
     int counter_left, counter_right;
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
@@ -241,6 +243,21 @@ void follow_tick(int ms)
         unsigned rm = (unsigned)track_mask() & 0xFFU;
         int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
                                         : (rm & REV_EXIT_RIGHT);
+
+        /* 满足退出条件后再多转 REV_STOP_DELAY_MS 才停：
+         * 车身有惯性，立刻停会停在"还没转正"的位置。 */
+        if (done != 0U && state.rev_stop_at == 0) {
+            state.rev_stop_at = now + REV_STOP_DELAY_MS;
+        }
+        if (state.rev_stop_at != 0
+            && (int32_t)(state.rev_stop_at - now) > 0) {
+            done = 0;                   /* 还没到点，继续转 */
+        }
+        if (state.rev_stop_at != 0
+            && (int32_t)(state.rev_stop_at - now) <= 0) {
+            state.rev_stop_at = 0;
+            done = 1;
+        }
 
         if (done == 0U) {
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
