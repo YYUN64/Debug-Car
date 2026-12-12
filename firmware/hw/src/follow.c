@@ -56,7 +56,7 @@ enum {
 
 
     JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
-    JUNCTION_IN_MS = 250,    /* 上岛拐弯持续多久（300 -> 250，转过一点） */
+    JUNCTION_IN_MS = 200,    /* 上岛拐弯持续多久（250 还是转过头） */
     ISLAND_DELAY_MS = 250,   /* 序列齐了再直行多久才开始拐（300ms 太极限） */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
     ISLAND_RUNUP_TICKS = 30,  /* 认岛前要先连续 150ms 走在窄中线上（直行助跑） */
