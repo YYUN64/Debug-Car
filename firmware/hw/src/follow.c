@@ -79,8 +79,8 @@ enum {
      * 还想更早：左转 0x04(X3)、右转 0x20(X6)。 */
     REV_EXIT_LEFT  = 0x10,   /* 左转（X1 触发）退到 X5 */
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
-    TURN_INNER_PWM = 130,    /* 弧线转弯：内轮（继续前进，不倒转） */
-    TURN_OUTER_PWM = 420,    /* 弧线转弯：外轮 */
+    TURN_INNER_PWM = 0,      /* 弧线转弯：内轮停住（半径≈半轮距；130 的半径太大，冲出去） */
+    TURN_OUTER_PWM = 460,    /* 弧线转弯：外轮 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
