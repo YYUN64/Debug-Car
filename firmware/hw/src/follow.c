@@ -79,6 +79,8 @@ enum {
      * 还想更早：左转 0x04(X3)、右转 0x20(X6)。 */
     REV_EXIT_LEFT  = 0x10,   /* 左转（X1 触发）退到 X5 */
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
+    TURN_INNER_PWM = 130,    /* 弧线转弯：内轮（继续前进，不倒转） */
+    TURN_OUTER_PWM = 420,    /* 弧线转弯：外轮 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -804,14 +806,16 @@ void follow_tick(int ms)
             state.rev_discard = 0;
             state.rev_at = now;
 
-            if (state.ext_side == -1) {          /* X1 → 左轮反转，原地左转 */
-                state.rev_left = -300;
-                state.rev_right = 300;
+            /* 不再原地反转，改成"一定半径的弧线"：两轮都前进，
+             * 内轮慢、外轮快，边跑边转，不把车停下来。 */
+            if (state.ext_side == -1) {          /* X1 → 左转 */
+                state.rev_left = TURN_INNER_PWM;
+                state.rev_right = TURN_OUTER_PWM;
                 state.rev_side = 1;
             }
-            else {                               /* X8 → 右轮反转，原地右转 */
-                state.rev_left = 300;
-                state.rev_right = -300;
+            else {                               /* X8 → 右转 */
+                state.rev_left = TURN_OUTER_PWM;
+                state.rev_right = TURN_INNER_PWM;
                 state.rev_side = -1;
             }
         }
