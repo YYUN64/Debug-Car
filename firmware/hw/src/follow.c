@@ -68,7 +68,7 @@ enum {
     AFTER_STRAIGHT_PWM = 340, /* 出岛后那段直线单独提速（原来只有 280） */
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
-    JUNCTION_LEFT = 430,     /* 右拐：左轮正转（380 偏慢，上岛吃不到斜边） */
+    JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
     JUNCTION_RIGHT = -120,   /* 右拐：右轮小反转 */
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
@@ -104,6 +104,8 @@ static struct {
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
+    uint32_t rev_lost_at;    /* 草稿被"取消转弯"取消的时刻（用于恢复） */
+    int rev_lost_side;
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
     uint32_t center_lost_at; /* 中间两路灭掉的时刻 */
     int center_ok;
@@ -366,6 +368,8 @@ void follow_tick(int ms)
             /* 认出十字就立刻撤销草稿，不再等满延迟：
              * 这样延迟可以保持很短（不跑远、不过头），
              * 十字也不会被当成直角去原地转。 */
+            state.rev_lost_at = now;          /* 记一笔，万一是真直角要能恢复 */
+            state.rev_lost_side = state.ext_side;
             state.rev_pending = 0;
             state.rev_discard = 0;
         }
@@ -518,6 +522,8 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.rev_lost_at = now;
+                    state.rev_lost_side = state.ext_side;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -540,6 +546,8 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.rev_lost_at = now;
+                    state.rev_lost_side = state.ext_side;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -858,6 +866,39 @@ void follow_tick(int ms)
         else {
             state.ext_side = 0;
             /* 草稿不因 X1/X8 消失而作废（车主：写进去就是写进去了） */
+        }
+
+        /* 保底：刚才的直角草稿被"取消转弯"撤掉了，但随后 X4/X5 全灭
+         * （车已经不在线上），说明那次取消是误判，把直角反转恢复回来。 */
+        if (state.rev_lost_at != 0
+            && (now - state.rev_lost_at) < 250
+            && (m & 0x18U) == 0U
+            && state.rev_pending == 0
+            && (int32_t)(state.rev_until - now) <= 0) {
+            int side = state.rev_lost_side;
+
+            if (side == 0) {
+                if (m & 0x01U)      side = -1;
+                else if (m & 0x80U) side = 1;
+            }
+
+            if (side != 0) {
+                state.rev_pending = 1;
+                state.rev_discard = 0;
+                state.rev_at = now;
+                if (side < 0) {
+                    state.rev_left = -REV_PWM;
+                    state.rev_right = REV_PWM;
+                    state.rev_side = 1;
+                }
+                else {
+                    state.rev_left = REV_PWM;
+                    state.rev_right = -REV_PWM;
+                    state.rev_side = -1;
+                }
+            }
+            state.rev_lost_at = 0;
+            state.rev_lost_side = 0;
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
