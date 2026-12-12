@@ -436,7 +436,8 @@ void follow_tick(int ms)
             state.runup = 0;
             state.up_seen = 0;
             state.down_seen = 0;
-            if (state.at_cross && (int32_t)(state.junction_start - now) > 0) {
+            if (state.at_cross && !state.need_clear
+                && (int32_t)(state.junction_start - now) > 0) {
                 state.junction_until = 0;      /* 撤销还没开始执行的拐弯 */
                 state.junction_start = 0;
             }
@@ -504,10 +505,10 @@ void follow_tick(int ms)
                         if (fresh & 0x01U) { state.dseq_state = 1; state.seq_t = now; }
                     }
                     if (state.dseq_state == 1) {
-                        if (fresh & 0x02U) { state.dseq_state = 2; state.seq_t = now; }
+                        if (m & 0x02U) { state.dseq_state = 2; state.seq_t = now; }
                     }
                     if (state.dseq_state == 2) {
-                        if (fresh & 0x04U) { state.dseq_state = 3; state.seq_t = now; }
+                        if (m & 0x04U) { state.dseq_state = 3; state.seq_t = now; }
                     }
                     if (state.dseq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
                         state.dseq_state = 0;
@@ -551,8 +552,10 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_UP_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
-                    state.rev_lost_at = now;
-                    state.rev_lost_side = state.ext_side;
+                    if (state.rev_pending) {
+                        state.rev_lost_at = now;
+                        state.rev_lost_side = state.ext_side;
+                    }
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -577,8 +580,10 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_DOWN_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
-                    state.rev_lost_at = now;
-                    state.rev_lost_side = state.ext_side;
+                    if (state.rev_pending) {
+                        state.rev_lost_at = now;
+                        state.rev_lost_side = state.ext_side;
+                    }
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.ext_side = 0;
@@ -906,7 +911,8 @@ void follow_tick(int ms)
 
         /* 保底：刚才的直角草稿被"取消转弯"撤掉了，但随后 X4/X5 全灭
          * （车已经不在线上），说明那次取消是误判，把直角反转恢复回来。 */
-        if (state.rev_lost_at != 0
+        if (!state.in_island
+            && state.rev_lost_at != 0
             && (now - state.rev_lost_at) < 1000
             && (m & 0x18U) == 0U
             && state.rev_pending == 0
@@ -941,6 +947,7 @@ void follow_tick(int ms)
 
         /* 岛上遇到 X1/X8：不反转，改成"外轮略快、内轮停住"的差速拐一下。 */
         if (state.in_island && state.ext_side != 0
+            && state.dseq_state == 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
             if (state.ext_side < 0) {          /* X1 → 左转：右轮快、左轮停 */
                 state.island_turn_l = ISLAND_TURN_SLOW;
