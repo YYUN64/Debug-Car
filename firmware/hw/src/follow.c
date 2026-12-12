@@ -1023,7 +1023,7 @@ void follow_tick(int ms)
             && (int32_t)(state.junction_until - now) <= 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
             /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
-            if (m & 0x80U) {                   /* X8 → 右转：左轮原速、右轮 0 */
+            if (m & 0xC0U) {                   /* X8 或 X7 → 右转：左轮原速、右轮 0 */
                 state.island_turn_l = ISLAND_TURN_FAST;
                 state.island_turn_r = ISLAND_TURN_SLOW;
                 state.island_turn_until = now + ISLAND_TURN_MS;
