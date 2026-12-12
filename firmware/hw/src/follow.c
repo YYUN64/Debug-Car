@@ -84,7 +84,9 @@ enum {
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 60,    /* 起转后这么久内不认退出，防止第一帧就退 */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
-    REV_COOL_MS = 220,       /* 弧线结束后冷却，防止同一处连转两次（抖动） */
+    REV_COOL_MS = 150,       /* 弧线后冷却（220 太大会吃掉连续右直角） */
+    BOOST_PWM = 340,         /* 长时间居中（>2s）= 长直道，提速 */
+    BOOST_AFTER_MS = 2000,   /* X4/X5 连续亮多久算长直道 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -102,6 +104,8 @@ static struct {
     uint32_t ext_since;      /* 最外侧开始亮的时刻 */
     uint32_t x36_until;      /* X3+X6 期间的速度保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
+    uint32_t center_since;   /* X4/X5 连续亮的起点 */
+    int center_ok;
     uint32_t rev_started;    /* 这次弧线开始的时刻 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
     int rev_discard;         /* 等待期间读到 X3==X6，到点后丢弃 */
@@ -751,7 +755,29 @@ void follow_tick(int ms)
         else {
             /* 反置：左边传感器亮 → 加右轮、减左轮；右边亮 → 加左轮、减右轮 */
             {
-                int base = state.curve_mode ? (STRAIGHT_PWM * 80 / 100) : STRAIGHT_PWM;
+                int base;
+
+                /* 长直道识别：X4/X5 连续亮 2s，说明一直贴着中线，提速。 */
+                if ((m & 0x18U) != 0U) {
+                    if (!state.center_ok) {
+                        state.center_ok = 1;
+                        state.center_since = now;
+                    }
+                }
+                else {
+                    state.center_ok = 0;
+                }
+
+                if (state.curve_mode) {
+                    base = STRAIGHT_PWM * 80 / 100;
+                }
+                else if (state.center_ok
+                         && (now - state.center_since) > BOOST_AFTER_MS) {
+                    base = BOOST_PWM;
+                }
+                else {
+                    base = STRAIGHT_PWM;
+                }
 
                 state.left = base + rsum - ldec;
                 state.right = base + lsum - rdec;
