@@ -701,11 +701,9 @@ void follow_tick(int ms)
         state.cross_run = 0;
         state.cross_clear = 0;
 
-        /* 全部探头灭 = 彻底丢线：立即朝"最后看到线的方向"原地反转找回。 */
-        if (!state.in_island && state.last_side != 0
-            && (int32_t)(state.junction_until - now) <= 0
-            && (int32_t)(state.rev_until - now) <= 0
-            && (int32_t)(state.rev_cool_until - now) <= 0) {
+        /* 全部探头灭：立即朝"最后亮过的 X1/X8 方向"原地反转。
+         * 只处理这一种情况，其他情况不考虑。 */
+        if (state.last_side != 0) {
             state.rev_pending = 0;
             state.rev_discard = 0;
             state.rev_until = now + 0x7FFFFFFFU;
