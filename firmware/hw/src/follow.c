@@ -71,7 +71,11 @@ enum {
     COUNTER_MS = 0,           /* 反打关掉：有短接刹车后它只剩干扰（抖两下的来源） */
     COUNTER_PWM = 220,        /* 反打的力度 */
     JUNCTION_LEFT = 480,     /* 右拐：左轮正转（430 还偏慢，再提） */
-    JUNCTION_RIGHT = -200,   /* 右拐：右轮反转（-120 在电机死区附近，基本不转） */
+    JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
+    ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
+    ISLAND_TURN_FAST = 360,  /* 外轮（略快） */
+    ISLAND_TURN_SLOW = 0;    /* 内轮停住 */
+
 
     KD_DAMP = 3,             /* 阻尼系数（2 -> 3：多段弯还是晃） */
 
@@ -153,6 +157,8 @@ static struct {
     int junction_dir;             /* +1 = 右拐上岛，-1 = 左拐下岛 */
     int in_island;                /* 1 = 已经在岛上（上过岛才允许判下岛） */
     int need_clear;               /* 下岛后必须先在窄线上走一段，才允许再上岛 */
+    uint32_t island_turn_until;   /* 岛内差速拐弯到什么时候 */
+    int island_turn_l, island_turn_r;
     uint32_t clear_since;
 
 
@@ -580,6 +586,11 @@ void follow_tick(int ms)
             }
         }
 
+        if ((int32_t)(state.island_turn_until - now) > 0) {
+            drive_now(state.island_turn_l, state.island_turn_r);
+            return;
+        }
+
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
             int sp = (state.in_island == 0) ? AFTER_STRAIGHT_PWM : STRAIGHT_PWM;
@@ -926,6 +937,20 @@ void follow_tick(int ms)
             }
             state.rev_lost_at = 0;
             state.rev_lost_side = 0;
+        }
+
+        /* 岛上遇到 X1/X8：不反转，改成"外轮略快、内轮停住"的差速拐一下。 */
+        if (state.in_island && state.ext_side != 0
+            && (int32_t)(state.island_turn_until - now) <= 0) {
+            if (state.ext_side < 0) {          /* X1 → 左转：右轮快、左轮停 */
+                state.island_turn_l = ISLAND_TURN_SLOW;
+                state.island_turn_r = ISLAND_TURN_FAST;
+            }
+            else {                             /* X8 → 右转：左轮快、右轮停 */
+                state.island_turn_l = ISLAND_TURN_FAST;
+                state.island_turn_r = ISLAND_TURN_SLOW;
+            }
+            state.island_turn_until = now + ISLAND_TURN_MS;
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
