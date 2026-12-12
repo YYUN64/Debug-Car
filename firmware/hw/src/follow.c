@@ -275,6 +275,38 @@ void follow_tick(int ms)
         return;
     }
 
+    /* ---------- X4/X5 全灭 + 外侧压线：立即反转（优先级仅次于上下岛拐弯） ----------
+     * 车主的要求：只要中线两路都不亮，别等草稿，马上转。
+     */
+    if ((m & 0x18U) == 0U && !state.in_island
+        && (int32_t)(state.junction_until - now) <= 0
+        && (int32_t)(state.rev_until - now) <= 0
+        && (int32_t)(state.rev_cool_until - now) <= 0
+        && (state.rev_pending || (m & 0x81U) != 0U)) {
+        int side = 0;
+
+        if (m & 0x01U)      side = -1;
+        else if (m & 0x80U) side = 1;
+        else if (state.rev_lost_side != 0) side = state.rev_lost_side;
+
+        if (side != 0) {
+            state.rev_pending = 0;
+            state.rev_discard = 0;
+            state.rev_until = now + 0x7FFFFFFFU;
+            state.rev_started = now;
+            if (side < 0) {
+                state.rev_left = -REV_PWM;
+                state.rev_right = REV_PWM;
+                state.rev_side = 1;
+            }
+            else {
+                state.rev_left = REV_PWM;
+                state.rev_right = -REV_PWM;
+                state.rev_side = -1;
+            }
+        }
+    }
+
     /* X3+X6 保持窗口：速度不变，直接输出锁存值 */
     if ((int32_t)(state.x36_until - now) > 0) {
         drive(state.x36_left, state.x36_right, SLEW_NORMAL);
@@ -973,30 +1005,6 @@ void follow_tick(int ms)
                 state.island_turn_l = ISLAND_TURN_FAST;
                 state.island_turn_r = ISLAND_TURN_SLOW;
                 state.island_turn_until = now + ISLAND_TURN_MS;
-            }
-        }
-
-        /* 中线全灭（X4/X5 都不亮）+ 外侧压线：立即转，不等草稿延迟。
-         * 车主的要求：X4X5 全灭就马上拐。 */
-        if (state.ext_side != 0 && !state.in_island
-            && (m & 0x18U) == 0U
-            && state.rev_pending == 0
-            && (int32_t)(state.rev_until - now) <= 0
-            && (int32_t)(state.junction_until - now) <= 0
-            && (int32_t)(state.rev_cool_until - now) <= 0) {
-            state.rev_until = now + 0x7FFFFFFFU;
-            state.rev_started = now;
-            state.rev_pending = 0;
-            state.rev_discard = 0;
-            if (state.ext_side < 0) {
-                state.rev_left = -REV_PWM;
-                state.rev_right = REV_PWM;
-                state.rev_side = 1;
-            }
-            else {
-                state.rev_left = REV_PWM;
-                state.rev_right = -REV_PWM;
-                state.rev_side = -1;
             }
         }
 
