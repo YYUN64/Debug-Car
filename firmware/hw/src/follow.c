@@ -598,9 +598,13 @@ void follow_tick(int ms)
          * 不挡的话它会把 480/-200 的上岛拐整个盖掉。 */
         if ((int32_t)(state.island_turn_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
+            /* 内轮给 0 在 TB6612 上是"滑行"，会被地面拖着继续转；
+             * 打开短接刹车，内轮才真的停住。 */
+            motor_set_brake(1);
             drive(state.island_turn_l, state.island_turn_r, 1000);  /* 大 step = 瞬发 */
             return;
         }
+        motor_set_brake(0);
 
         if ((int32_t)(state.straight_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
