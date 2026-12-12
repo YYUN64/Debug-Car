@@ -702,8 +702,8 @@ void follow_tick(int ms)
         state.cross_clear = 0;
 
         /* 全部探头灭：立即朝"最后亮过的 X1/X8 方向"原地反转。
-         * 只处理这一种情况，其他情况不考虑。 */
-        if (state.last_side != 0) {
+         * 岛上不执行：六边形顶点处会短暂全灭，那里必须让差速逻辑接管。 */
+        if (state.last_side != 0 && !state.in_island) {
             state.rev_pending = 0;
             state.rev_discard = 0;
             state.rev_until = now + 0x7FFFFFFFU;
