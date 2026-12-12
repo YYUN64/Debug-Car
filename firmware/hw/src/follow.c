@@ -684,10 +684,10 @@ void follow_tick(int ms)
      */
     {
         /* 直道参数 */
-        static const int k_inc[8]     = { 0, 100, 50, 75, 90, 60, 120, 0 };
-        static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
+        static const int k_inc[8]     = { 0, 100, 50, 75, 76, 51, 102, 0 };
+        static const int k_dec[8]     = { 0, 60, 80, 0, 0, 92, 70, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
-        static const int k_inc_curve[8] = { 0, 185, 135, 125, 150, 160, 220, 0 };
+        static const int k_inc_curve[8] = { 0, 185, 135, 125, 128, 136, 187, 0 };
         static const int k_dec_curve[8] = { 0, 80, 100, 40, 40, 100, 80, 0 };
         const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
         const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
