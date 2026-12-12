@@ -134,6 +134,8 @@ static struct {
     uint32_t counter_until;       /* 直角转完"反打一下"到什么时候 */
     int ext_run;                  /* 最外侧连续亮的帧数 */
     uint32_t rev_stop_at;         /* 退出条件满足后，等到这个时刻才停转 */
+    uint32_t rev_started;         /* 反转开始的时刻 */
+    int rev_armed;                /* 退出探头先灭一次才允许判"到位" */
     int counter_left, counter_right;
     int up_seen, down_seen;       /* 分离双线图案的连续帧数 */
     uint32_t island_since;        /* 进岛时刻 */
@@ -262,8 +264,21 @@ void follow_tick(int ms)
     /* 反转保持中：左转（X1 触发）转到 X4 亮退出；右转（X8 触发）转到 X5 亮退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
         unsigned rm = (unsigned)track_mask() & 0xFFU;
-        int done = (state.rev_side > 0) ? (rm & REV_EXIT_LEFT)
-                                        : (rm & REV_EXIT_RIGHT);
+        int exit_bit = (state.rev_side > 0) ? REV_EXIT_LEFT : REV_EXIT_RIGHT;
+        int done = (rm & exit_bit);
+
+        /* 边沿触发：反转开始时 X4/X5 可能本来就亮着（宽线/车还在线上），
+         * 那样下一拍就判"到位"，只转 20ms 就停，接着反打——车被来回拽。
+         * 所以必须先看到退出探头灭一次，之后它再亮才算转到位。 */
+        if (!state.rev_armed) {
+            if ((rm & exit_bit) == 0U) {
+                state.rev_armed = 1;
+            }
+            else if ((now - state.rev_started) > 400) {
+                state.rev_armed = 1;   /* 兜底：400ms 还不灭就直接放行 */
+            }
+            done = 0;
+        }
 
         /* 满足退出条件后再多转 REV_STOP_DELAY_MS 才停：
          * 车身有惯性，立刻停会停在"还没转正"的位置。 */
@@ -390,6 +405,8 @@ void follow_tick(int ms)
             }
             else {
                 state.rev_until = now + 0x7FFFFFFFU;  /* 不设超时，靠图案变化退出 */
+                state.rev_started = now;
+                state.rev_armed = 0;
                 state.pd_valid = 0;   /* 微分从零重新开始，别把转之前的旧账带进来 */
             }
         }
