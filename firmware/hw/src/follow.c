@@ -87,7 +87,7 @@ enum {
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
     REV_COOL_MS = 150,       /* 弧线后冷却（220 太大会吃掉连续右直角） */
     BOOST_DELTA = 80,        /* 长直道提速：两轮各加 80（280 -> 360） */
-    BOOST_AFTER_MS = 1500,   /* X4/X5 连续亮多久算长直道（1s -> 1.5s） */
+    BOOST_AFTER_MS = 1000,   /* X4/X5 连续亮多久算长直道（1s） */
     CENTER_GAP_MS = 70,      /* 中间两路短暂灭掉（<70ms）不清零长直道计时（30 太小，直道常抖） */
 
     CROSS_ENTER_FRAMES = 3,
@@ -930,6 +930,7 @@ void follow_tick(int ms)
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
         if (state.ext_side != 0 && state.rev_pending == 0
+            && !state.in_island                /* 岛上不反转，六边形靠差速走 */
             && (int32_t)(state.junction_until - now) <= 0
             && (int32_t)(state.rev_cool_until - now) <= 0) {
             state.rev_pending = 1;
