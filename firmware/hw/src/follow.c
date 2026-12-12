@@ -162,13 +162,20 @@ static void beep(uint32_t duration)
     GPIOC->BSRR = 1U << 13;
 }
 
+/* 实际输出值：和"目标"分开存。
+ * 原来 drive(state.left, state.right) 目标和当前值是同一个变量，
+ * 差值恒为 0，斜率限幅等于没有，每次修正都瞬间阶跃砸给电机——这就是晃的根。
+ */
+static int out_left = 0;
+static int out_right = 0;
+
 static void drive(int left, int right, int step)
 {
     left = clamp(left, -PWM_MAX, PWM_MAX);
     right = clamp(right, -PWM_MAX, PWM_MAX);
-    state.left += clamp(left - state.left, -step, step);
-    state.right += clamp(right - state.right, -step, step);
-    motor_set(state.left, state.right);
+    out_left += clamp(left - out_left, -step, step);
+    out_right += clamp(right - out_right, -step, step);
+    motor_set(out_left, out_right);
 }
 
 void follow_start(void)
@@ -711,11 +718,11 @@ void follow_tick(int ms)
      */
     {
         /* 直道参数 */
-        static const int k_inc[8]     = { 0, 85, 60, 85, 110, 80, 110, 0 };
-        static const int k_dec[8]     = { 0, 50, 65, 20, 60, 135, 110, 0 };
+        static const int k_inc[8]     = { 0, 85, 60, 95, 95, 80, 110, 0 };
+        static const int k_dec[8]     = { 0, 50, 65, 40, 40, 135, 110, 0 };
         /* 弯道参数（多边形）：差速更大、内轮让得更多 */
-        static const int k_inc_curve[8] = { 0, 155, 120, 130, 170, 160, 200, 0 };
-        static const int k_dec_curve[8] = { 0, 70, 85, 40, 90, 135, 120, 0 };
+        static const int k_inc_curve[8] = { 0, 155, 120, 150, 150, 160, 200, 0 };
+        static const int k_dec_curve[8] = { 0, 70, 85, 60, 60, 135, 120, 0 };
         const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
         const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
         int lsum = 90;
