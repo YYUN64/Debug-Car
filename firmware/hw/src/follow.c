@@ -258,9 +258,13 @@ void follow_tick(int ms)
         }
 
         if (done == 0U) {
+            motor_set_brake(1);      /* 弧线期间：内轮 0 是短接刹车，不是滑行 */
             drive(state.rev_left, state.rev_right, SLEW_NORMAL);
             return;
         }
+
+        motor_set_brake(0);          /* 退出弧线，恢复正常滑行 */
+
 
         state.rev_until = 0;      /* 对侧探头看到线 → 退出反转 */
         state.pd_valid = 0;       /* 原地转过，旧位置作废，微分从零开始 */

@@ -69,6 +69,15 @@ void motor_init(void) {
 	TIM1->CCR4  = 0;
 }
 
+/* 1 = 轮子停转时用"短接刹车"（IN1=IN2=1），0 = 滑行（IN1=IN2=0）。
+ * 转弯时内轮给 0，滑行会被地面拖着转，半径变大；短接才真的拖住。
+ */
+static int brake_mode = 0;
+
+void motor_set_brake(int on) {
+	brake_mode = (on != 0) ? 1 : 0;
+}
+
 void motor_set(int left, int right) {
 	int s;
 
@@ -77,12 +86,18 @@ void motor_set(int left, int right) {
 	if (s > 1000) s = 1000;
 	if (s < -1000) s = -1000;
 	if (s >= 0) {
-		if (s < MOTOR_DEADBAND) { left_dir(0, 0); s = 0; }
+		if (s < MOTOR_DEADBAND) {
+			if (brake_mode) left_dir(1, 1); else left_dir(0, 0);
+			s = 0;
+		}
 		else left_dir(1, 0);
 	}
 	else {
 		s = -s;
-		if (s < MOTOR_DEADBAND) { left_dir(0, 0); s = 0; }
+		if (s < MOTOR_DEADBAND) {
+			if (brake_mode) left_dir(1, 1); else left_dir(0, 0);
+			s = 0;
+		}
 		else left_dir(0, 1);
 	}
 	TIM1->CCR1 = (uint32_t)s;
@@ -92,12 +107,18 @@ void motor_set(int left, int right) {
 	if (s > 1000) s = 1000;
 	if (s < -1000) s = -1000;
 	if (s >= 0) {
-		if (s < MOTOR_DEADBAND) { right_dir(0, 0); s = 0; }
+		if (s < MOTOR_DEADBAND) {
+			if (brake_mode) right_dir(1, 1); else right_dir(0, 0);
+			s = 0;
+		}
 		else right_dir(1, 0);
 	}
 	else {
 		s = -s;
-		if (s < MOTOR_DEADBAND) { right_dir(0, 0); s = 0; }
+		if (s < MOTOR_DEADBAND) {
+			if (brake_mode) right_dir(1, 1); else right_dir(0, 0);
+			s = 0;
+		}
 		else right_dir(0, 1);
 	}
 	TIM1->CCR4 = (uint32_t)s;

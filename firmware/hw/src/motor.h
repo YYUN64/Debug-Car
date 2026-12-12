@@ -17,4 +17,7 @@ void motor_set(int left, int right);
 /* 两轮都停（滑行） */
 void motor_stop(void);
 
+/* 1 = 停转时短接刹车（转弯内轮用），0 = 滑行 */
+void motor_set_brake(int on);
+
 #endif /* MOTOR_H */
