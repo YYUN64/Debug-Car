@@ -375,7 +375,8 @@ void follow_tick(int ms)
 			state.seq_state = 3; state.seq_t = now;
 		}
 		else {
-			if (state.seq_state == 3 && (fresh & 0x40U)) {
+			if (state.seq_state == 3
+			    && ((fresh & 0x40U) || ((m & 0x60U) == 0x40U))) {
 				state.seq_state = 4; state.seq_t = now;
 			}
 			if (state.seq_state == 4 && (fresh & 0x80U)) {
@@ -606,7 +607,7 @@ void follow_tick(int ms)
 		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
-		if (side != 0 && !(state.seq_state >= 2 && side > 0
+		if (side != 0 && !(state.seq_state != 0 && side > 0
 		                  && (m & 0x18U) && !(m & 0x20U))) {
 			state.last_side = side;
 			state.last_side_at = now;
