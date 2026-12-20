@@ -64,6 +64,7 @@ enum {
     REV_EXIT_LEFT  = 0x10,   /* 左转（X1 触发）退到 X5 */
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
     REV_PWM = 300,           /* 原地反转的力度 */
+    LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -85,6 +86,7 @@ static struct {
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
     int last_side;           /* 最后看到的线在哪边：-1 左 / +1 右 */
+    uint32_t last_side_at;   /* 最后一次看到 X1/X8 的时刻 */
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
     uint32_t center_lost_at; /* 中间两路灭掉的时刻 */
     int center_ok;
@@ -332,7 +334,8 @@ void follow_tick(int ms)
 		state.center_lost_at = now;
 	}
 
-	if (cross && (int32_t)(state.rev_until - now) <= 0 && !state.rev_pending) {
+	if ((count >= 6 || state.cross_run >= CROSS_ENTER_FRAMES)
+	    && (int32_t)(state.rev_until - now) <= 0 && !state.rev_pending) {
 		/* 弱信号去抖期间先直行，避免外侧探头抢转；
 		 * 正在反转/等草稿时不打断（1~2 帧的毛刺不能把转弯拽直）。 */
 		state.clear_since = 0;
@@ -386,11 +389,15 @@ void follow_tick(int ms)
         if (m & 0x01U)      side = -1;
         else if (m & 0x80U) side = 1;
 		else if (state.rev_pending) side = -state.rev_side;
-		else if (count == 0) side = state.last_side;
+		else if (count == 0
+		         && (now - state.last_side_at) <= LOST_SIDE_MS) {
+			side = state.last_side;      /* 刚看到过外侧才掉头，断路直行 */
+		}
 
         if (side != 0) {
             state.rev_pending = 0;
 			state.last_side = side;
+			state.last_side_at = now;
 			state.seq_state = 0;
             state.rev_until = now + 0x7FFFFFFFU;
             state.rev_started = now;
@@ -589,6 +596,7 @@ void follow_tick(int ms)
 		if (side != 0 && !(state.seq_state >= 2 && side > 0
 		                  && (m & 0x18U) && !(m & 0x20U))) {
 			state.last_side = side;
+			state.last_side_at = now;
 			state.rev_pending = 1;
 			state.rev_at = now;
 			state.rev_left = side < 0 ? -REV_PWM : REV_PWM;
