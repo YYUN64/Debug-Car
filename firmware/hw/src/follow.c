@@ -554,7 +554,8 @@ void follow_tick(int ms)
                     /* 进岛满 ISLAND_MIN_MS 才开始收：进岛那一下会扫过 X1~X3，
                      * 不收就会立刻锁死 dseq，把岛内差速拐全挡住。
                      * 集齐用"电平"，不要求顺序（斜着出岛、抖动都算）。 */
-                    if ((m & 0x07U) != 0U) {
+                    if ((m & 0x07U) != 0U
+                        && (state.dseq_state != 0 || (m & 0x01U))) {
                         if (state.dseq_state == 0) {
                             state.seq_t = now;
                         }
@@ -623,7 +624,6 @@ void follow_tick(int ms)
                     state.need_clear = 1;      /* 必须先离开岛口 */
                     /* 出岛拐完 300ms 内不许反转：落地那一刻 X4/X5 常是灭的，
                      * 不挡的话"中线全灭立即反转"会立刻把车拉回岛里。 */
-                    state.rev_cool_until = state.junction_until + 300;
                     state.island_turn_until = 0;   /* 锁死：下岛瞬间掐掉残留的差速拐 */
                     state.clear_since = 0;
                     state.seq_state = 0;
@@ -636,6 +636,7 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_DOWN_DELAY_MS;
                     state.junction_until = state.junction_start + state.junction_ms;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.rev_cool_until = state.junction_until + 300;
                     if (state.rev_pending) {
                         state.rev_lost_at = now;
                         state.rev_lost_side = state.ext_side;
@@ -1021,7 +1022,7 @@ void follow_tick(int ms)
         /* 岛上遇到 X1/X8：不反转，改成"一侧保持原速、另一侧归零"的差速拐。
          * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
          * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
-        if (state.in_island && state.dseq_state == 0
+        if (state.in_island
             && !state.need_clear
             && (int32_t)(state.junction_until - now) <= 0
             && (int32_t)(state.island_turn_until - now) <= 0) {
