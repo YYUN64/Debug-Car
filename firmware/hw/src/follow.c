@@ -46,7 +46,7 @@ enum {
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
     ISLAND_CLEAR_MS = 350,    /* 下岛后窄线清场时间（800 会把第二个岛锁死） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
-    AFTER_STRAIGHT_MS = 400,  /* 出岛后强制直走的时长（300 还不够长） */
+    AFTER_STRAIGHT_MS = 600,  /* 出岛后强制直走的时长（400 还不够，下去失败） */
     AFTER_STRAIGHT_PWM = 680, /* 出岛后那段直线（480 -> 680，再快） */
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
