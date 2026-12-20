@@ -66,6 +66,7 @@ enum {
     REV_PWM = 300,           /* 原地反转的力度 */
     LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
     DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
+    ISLAND_HOLD_MS = 120,    /* V 序列推进中，先扣住直角草稿多久（序列停了就放行） */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -649,7 +650,12 @@ void follow_tick(int ms)
 		else side = 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
-		if (side != 0) {
+		/* V 序列正在推进时先别抢反转：岛口 X8→X7→X6→X7→X8 要 100ms 左右，
+		 * 35ms 就起转会把车拐进岛内。序列一停（>ISLAND_HOLD_MS 没进展）
+		 * 就恢复普通直角翻转，避免那个固定位置的直角冲出去。 */
+		if (side != 0
+		    && !(state.seq_state >= 1
+		         && (now - state.seq_t) <= ISLAND_HOLD_MS)) {
 			state.last_side = side;
 			state.last_side_at = now;
 			state.rev_pending = 1;
