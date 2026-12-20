@@ -653,11 +653,16 @@ void follow_tick(int ms)
 		/* V 序列正在推进时先别抢反转：岛口 X8→X7→X6→X7→X8 要 100ms 左右，
 		 * 35ms 就起转会把车拐进岛内。序列一停（>ISLAND_HOLD_MS 没进展）
 		 * 就恢复普通直角翻转，避免那个固定位置的直角冲出去。 */
+		/* 扫到就记住方向和时间：草稿被"序列扣住"时，后面全灭兜底
+		 * （X4/X5 灭 + 200ms 内见过外侧）还要靠它来决定往哪边转。 */
+		if (side != 0) {
+			state.last_side = side;
+			state.last_side_at = now;
+		}
+
 		if (side != 0
 		    && !(state.seq_state >= 1
 		         && (now - state.seq_t) <= ISLAND_HOLD_MS)) {
-			state.last_side = side;
-			state.last_side_at = now;
 			state.rev_pending = 1;
 			state.rev_at = now;
 			state.rev_left = side < 0 ? -REV_PWM : REV_PWM;
