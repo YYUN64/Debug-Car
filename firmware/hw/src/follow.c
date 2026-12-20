@@ -38,7 +38,7 @@ enum {
 
 
     JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
-    JUNCTION_IN_MS = 200,    /* 上岛拐弯持续多久（实测 0.2s 足够） */
+    JUNCTION_IN_MS = 130,    /* 上岛拐弯：200 转了 90°（本应 60°），按比例缩到 130 */
     ISLAND_UP_DELAY_MS = 0,     /* 上岛：序列齐了立即拐（实测这样最丝滑） */
     ISLAND_DOWN_DELAY_MS = 250, /* 下岛：保留 250ms，动它下岛序列就不触发了 */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
