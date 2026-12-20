@@ -486,7 +486,9 @@ void follow_tick(int ms)
         narrow_center = (rc <= 3) && ((fm & 0x18U) != 0U);
         right_split = (((fm & 0x18U) != 0U) && (fm & 0x80U) && !(fm & 0x20U));
         left_split  = (((fm & 0x18U) != 0U) && (fm & 0x01U) && !(fm & 0x04U));
-        blur = (state.cross_lock || rc >= 6) ? 1 : 0;
+        /* 岛上不认"宽黑带/十字锁"：出岛岔口很容易同时压到 6 路以上，
+         * 那样会整段跳过下岛判定（第二个岛下不来的原因）。 */
+        blur = ((state.cross_lock || rc >= 6) && !state.in_island) ? 1 : 0;
 
         if (blur) {
             state.runup = 0;
@@ -554,7 +556,7 @@ void follow_tick(int ms)
 
             /* 下岛序列：X1/X2/X3 都亮过就算（只在岛上判） */
             {
-                if (state.in_island && !state.cross_lock
+                if (state.in_island
                     && (now - state.island_since) >= ISLAND_MIN_MS) {
                     /* 进岛满 ISLAND_MIN_MS 才开始收：进岛那一下会扫过 X1~X3，
                      * 不收就会立刻锁死 dseq，把岛内差速拐全挡住。
