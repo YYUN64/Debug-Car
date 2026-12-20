@@ -358,8 +358,7 @@ void follow_tick(int ms)
 	/* V 序列先观察本帧；同向可连跳，折返必须等下一帧的新亮。 */
 	if (!state.in_island && !state.cross_lock && !state.need_clear
 	    && state.wides >= ISLAND_START_CROSSES
-	    && (int32_t)(state.exit_cool_until - now) <= 0
-	    && (int32_t)(state.rev_until - now) <= 0) {
+	    && (int32_t)(state.exit_cool_until - now) <= 0) {
 		unsigned fresh = state.fresh;
 
 		if (state.seq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
@@ -412,7 +411,6 @@ void follow_tick(int ms)
             state.rev_pending = 0;
 			state.last_side = side;
 			state.last_side_at = now;
-			state.seq_state = 0;
             state.rev_until = now + 0x7FFFFFFFU;
             state.rev_started = now;
             state.pd_valid = 0;
@@ -433,7 +431,7 @@ void follow_tick(int ms)
 	if (state.rev_pending && state.seq_state != 5) {
 		if ((now - state.rev_at) >= REV_DELAY_MS) {
 			state.rev_pending = 0;
-			state.seq_state = 0;
+			/* 不掐 V 序列：反转期间序列继续观察，两图案才能共存。 */
 			state.rev_until = now + 0x7FFFFFFFU;
 			state.rev_started = now;
 			state.pd_valid = 0;
@@ -607,7 +605,7 @@ void follow_tick(int ms)
 		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
-		if (side != 0 && !(state.seq_state != 0 && side > 0
+		if (side != 0 && !(state.seq_state >= 2 && side > 0
 		                  && (m & 0x18U) && !(m & 0x20U))) {
 			state.last_side = side;
 			state.last_side_at = now;
