@@ -87,6 +87,7 @@ static struct {
     uint32_t rev_until;      /* 反转保持到什么时候 */
     uint32_t rev_cool_until; /* 弧线结束后这段时间内不再登记新的转弯 */
     int last_side;           /* 最后看到的线在哪边：-1 左 / +1 右 */
+    int rev_exit_armed;      /* 退出探头必须先"灭过一次"才允许判到位 */
     uint32_t last_side_at;   /* 最后一次看到 X1/X8 的时刻 */
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
     uint32_t center_lost_at; /* 中间两路灭掉的时刻 */
@@ -422,6 +423,7 @@ void follow_tick(int ms)
 			state.last_side = side;
 			state.last_side_at = now;
             state.rev_until = now + 0x7FFFFFFFU;
+            state.rev_exit_armed = 0;
             state.rev_started = now;
             state.pd_valid = 0;
             if (side < 0) {
@@ -443,6 +445,7 @@ void follow_tick(int ms)
 			state.rev_pending = 0;
 			/* 不掐 V 序列：反转期间序列继续观察，两图案才能共存。 */
 			state.rev_until = now + 0x7FFFFFFFU;
+			state.rev_exit_armed = 0;
 			state.rev_started = now;
 			state.pd_valid = 0;
 		}
@@ -454,8 +457,16 @@ void follow_tick(int ms)
 
     /* 反转保持中：左转（X1 触发）转到 X5 亮退出；右转（X8 触发）转到 X4 亮退出 */
     if ((int32_t)(state.rev_until - now) > 0) {
-        int done = (state.rev_side > 0) ? (m & REV_EXIT_LEFT)
-                                        : (m & REV_EXIT_RIGHT);
+        int exit_bit = (state.rev_side > 0) ? REV_EXIT_LEFT : REV_EXIT_RIGHT;
+        int done;
+
+        /* 起转时线常常还是一片宽黑、退出探头本来就亮着（录像里的
+         * X6X5 → X5X4X3X2X1 → X4X3X2X1）。必须等它先灭过一次再亮，才算"到位"，
+         * 否则 30ms 屏蔽一过就立刻退，车只转一点点就冲出去。 */
+        if ((m & (unsigned)exit_bit) == 0U) {
+            state.rev_exit_armed = 1;
+        }
+        done = (state.rev_exit_armed && (m & (unsigned)exit_bit)) ? 1 : 0;
 
         /* 起转的前 REV_MIN_EXIT_MS 一律不认退出：弧线刚开始时线往往还压在 X4/X5 上，
          * 不屏蔽就会第一帧就"到位"，车只转了一点点。 */
