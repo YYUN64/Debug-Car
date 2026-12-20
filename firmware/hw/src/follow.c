@@ -65,6 +65,7 @@ enum {
     REV_EXIT_RIGHT = 0x08,   /* 右转（X8 触发）退到 X4 */
     REV_PWM = 300,           /* 原地反转的力度 */
     LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
+    DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -89,6 +90,7 @@ static struct {
     uint32_t last_side_at;   /* 最后一次看到 X1/X8 的时刻 */
     uint32_t center_since;   /* X4/X5 连续亮的起点 */
     uint32_t center_lost_at; /* 中间两路灭掉的时刻 */
+    uint32_t center_dark_since; /* 中线连续全灭的起点 */
     int center_ok;
     uint32_t rev_started;    /* 这次弧线开始的时刻 */
     int rev_pending;         /* 已提交反转请求，等待执行 */
@@ -334,6 +336,14 @@ void follow_tick(int ms)
 		state.center_lost_at = now;
 	}
 
+	/* 中线连续全灭计时：十字锁下用来兜底恢复"其实是直角"的转弯。 */
+	if ((m & 0x18U) == 0U) {
+		if (state.center_dark_since == 0) state.center_dark_since = now;
+	}
+	else {
+		state.center_dark_since = 0;
+	}
+
 	if ((count >= 6 || state.cross_run >= CROSS_ENTER_FRAMES)
 	    && (int32_t)(state.rev_until - now) <= 0 && !state.rev_pending) {
 		/* 弱信号去抖期间先直行，避免外侧探头抢转；
@@ -379,7 +389,10 @@ void follow_tick(int ms)
 #endif
 
     /* 中线全灭时，外侧、草稿或全灭兜底可当拍起转。 */
-    if ((m & 0x18U) == 0U && !state.in_island && !state.cross_lock
+    if ((m & 0x18U) == 0U && !state.in_island
+        && (!state.cross_lock
+            || (state.center_dark_since != 0
+                && (now - state.center_dark_since) >= DARK_TURN_MS))
         && !state.need_clear && state.seq_state != 5
         && (int32_t)(state.rev_until - now) <= 0
         && (int32_t)(state.rev_cool_until - now) <= 0
