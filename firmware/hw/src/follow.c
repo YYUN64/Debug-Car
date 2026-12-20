@@ -73,7 +73,7 @@ enum {
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
-    ISLAND_TURN_FAST = 800,  /* 岛内差速拐的外侧轮（实测 800 没问题） */
+    ISLAND_TURN_FAST = 600,  /* 岛内差速拐的外侧轮（800 会把车切到岛内） */
     ISLAND_TURN_SLOW = 0,    /* 内轮停住 */
 
 
