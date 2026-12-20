@@ -102,7 +102,8 @@ static struct {
     uint32_t i2c_failed_at;
 
     int cross_run, cross_latched, cross_clear, crosses;
-    int wide_run, wide_latched, wides;   /* 宽线事件，只用来决定岛判据何时启用 */
+    int wide_run, wide_latched, wides;   /* 宽线事件（保留，不再用于岛判据） */
+    int cross_total;                     /* 已确认的十字个数（岛判据只看它） */
     int islands_up;                      /* 已经上过几个岛 */
     int cross_lock;                      /* 十字锁：宽黑单帧，X2+X7 连续 3 帧 */
     int narrow_run;                      /* 连续窄线帧数，够了才解锁 */
@@ -298,6 +299,11 @@ void follow_tick(int ms)
 		}
 		if (narrow && !cross) state.wide_latched = 0;
 
+		/* 每确认一个十字记一次：岛判据用它，别用宽线（宽线别处也有）。 */
+		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched) {
+			state.cross_total++;
+		}
+
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched
 		    && state.islands_up != 1 && !state.need_clear) {
 			state.cross_latched = 1;
@@ -357,7 +363,7 @@ void follow_tick(int ms)
 #if ISLAND_ENABLE
 	/* V 序列先观察本帧；同向可连跳，折返必须等下一帧的新亮。 */
 	if (!state.in_island && !state.cross_lock && !state.need_clear
-	    && state.wides >= ISLAND_START_CROSSES
+	    && state.cross_total >= ISLAND_START_CROSSES
 	    && (int32_t)(state.exit_cool_until - now) <= 0) {
 		unsigned fresh = state.fresh;
 
@@ -526,7 +532,7 @@ void follow_tick(int ms)
 
             if (!state.in_island) {
                 if (!state.need_clear
-                    && state.wides >= ISLAND_START_CROSSES
+                    && state.cross_total >= ISLAND_START_CROSSES
                     && (int32_t)(state.exit_cool_until - now) <= 0
                     && state.seq_state == 5) {
                     state.in_island = 1;
