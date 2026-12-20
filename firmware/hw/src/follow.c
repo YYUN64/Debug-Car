@@ -260,7 +260,16 @@ void follow_tick(int ms)
 	if (!state.in_island) {
 		int narrow = count > 0 && count <= 2;
 
-		cross = ((m & 0x42U) == 0x42U) || count >= 6;
+		{
+			/* 岛口双支线必然同时点亮主线的 X2 和岛线的 X7，
+			 * 那正是"弱十字"判据。V 序列走到第 3 步以后（已经在认岛），
+			 * 不再把 X2+X7 当十字，否则 cross_lock 会把 seq_state 清零、
+			 * 上岛永远走不完。真正的十字一定伴随宽黑（>=6 路）。 */
+			int in_vseq = (state.seq_state >= 3
+			               && state.cross_total >= ISLAND_START_CROSSES);
+
+			cross = (count >= 6) || (!in_vseq && ((m & 0x42U) == 0x42U));
+		}
 		if (cross) {
 			if (state.cross_run < CROSS_ENTER_FRAMES) state.cross_run++;
 		}
