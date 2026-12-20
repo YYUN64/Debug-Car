@@ -279,7 +279,7 @@ void follow_tick(int ms)
     /* ---------- X4/X5 全灭 + 外侧压线：立即反转（优先级仅次于上下岛拐弯） ----------
      * 车主的要求：只要中线两路都不亮，别等草稿，马上转。
      */
-    if ((m & 0x18U) == 0U && !state.in_island
+    if ((m & 0x18U) == 0U && !state.in_island && !state.cross_lock
         && (int32_t)(state.junction_until - now) <= 0
         && (int32_t)(state.rev_until - now) <= 0
         && (int32_t)(state.rev_cool_until - now) <= 0
@@ -729,7 +729,7 @@ void follow_tick(int ms)
 
         /* 全部探头灭：立即朝"最后亮过的 X1/X8 方向"原地反转。
          * 岛上不执行：六边形顶点处会短暂全灭，那里必须让差速逻辑接管。 */
-        if (state.last_side != 0 && !state.in_island) {
+        if (state.last_side != 0 && !state.in_island && !state.cross_lock) {
             state.rev_pending = 0;
             state.rev_discard = 0;
             state.rev_until = now + 0x7FFFFFFFU;
