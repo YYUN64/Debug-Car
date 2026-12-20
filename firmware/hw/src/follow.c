@@ -466,7 +466,10 @@ void follow_tick(int ms)
         if ((m & (unsigned)exit_bit) == 0U) {
             state.rev_exit_armed = 1;
         }
-        done = (state.rev_exit_armed && (m & (unsigned)exit_bit)) ? 1 : 0;
+        /* 还要"线变窄"：转角处进来时是一大片宽黑（X1~X5 全亮），
+         * 只看退出探头会一进来就判到位，车只转一点点就恢复直行。 */
+        done = (state.rev_exit_armed && (m & (unsigned)exit_bit)
+                && count <= 3) ? 1 : 0;
 
         /* 起转的前 REV_MIN_EXIT_MS 一律不认退出：弧线刚开始时线往往还压在 X4/X5 上，
          * 不屏蔽就会第一帧就"到位"，车只转了一点点。 */
