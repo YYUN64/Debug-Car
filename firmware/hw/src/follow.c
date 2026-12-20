@@ -526,19 +526,21 @@ void follow_tick(int ms)
                 unsigned fresh = state.fresh;
 
                 if (!state.in_island && !state.cross_lock) {
+                    /* 用顺序 if：同一拍 X7/X6 一起亮也能连跳两级。
+                     * else-if 每拍只进一级，高速下很容易漏步。 */
                     if (state.seq_state == 0) {
                         if (fresh & 0x80U) { state.seq_state = 1; state.seq_t = now; }
                     }
-                    else if (state.seq_state == 1) {
+                    if (state.seq_state == 1) {
                         if (fresh & 0x40U) { state.seq_state = 2; state.seq_t = now; }
                     }
-                    else if (state.seq_state == 2) {
+                    if (state.seq_state == 2) {
                         if (fresh & 0x20U) { state.seq_state = 3; state.seq_t = now; }
                     }
-                    else if (state.seq_state == 3) {
+                    if (state.seq_state == 3) {
                         if (fresh & 0x40U) { state.seq_state = 4; state.seq_t = now; }
                     }
-                    else if (state.seq_state == 4) {
+                    if (state.seq_state == 4) {
                         if (fresh & 0x80U) { state.seq_state = 5; state.seq_t = now; }
                     }
                     if (state.seq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
@@ -653,6 +655,21 @@ void follow_tick(int ms)
 
         /* 差速拐必须让位给"上/下岛拐弯"：上岛触发时 X8 正亮，
          * 不挡的话它会把 480/-200 的上岛拐整个盖掉。 */
+        /* 岛上遇到 X1/X8：不反转，改成"一侧保持原速、另一侧归零"的差速拐。
+         * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
+         * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
+        if (state.in_island
+            && !state.need_clear
+            && (int32_t)(state.junction_until - now) <= 0
+            && (int32_t)(state.island_turn_until - now) <= 0) {
+            /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
+            if (m & 0xC0U) {                   /* X8 或 X7 → 右转：左轮原速、右轮 0 */
+                state.island_turn_l = ISLAND_TURN_FAST;
+                state.island_turn_r = ISLAND_TURN_SLOW;
+                state.island_turn_until = now + ISLAND_TURN_MS;
+            }
+        }
+
         if ((int32_t)(state.island_turn_until - now) > 0
             && (int32_t)(state.junction_until - now) <= 0) {
             /* 内轮给 0 在 TB6612 上是"滑行"，会被地面拖着继续转；
@@ -1020,21 +1037,6 @@ void follow_tick(int ms)
             }
             state.rev_lost_at = 0;
             state.rev_lost_side = 0;
-        }
-
-        /* 岛上遇到 X1/X8：不反转，改成"一侧保持原速、另一侧归零"的差速拐。
-         * 直接看 mask，不走 ext_side —— 岛口的"两条线"图案会被上面的
-         * 排除规则清掉 ext_side，导致 X8 的差速根本不触发。 */
-        if (state.in_island
-            && !state.need_clear
-            && (int32_t)(state.junction_until - now) <= 0
-            && (int32_t)(state.island_turn_until - now) <= 0) {
-            /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
-            if (m & 0xC0U) {                   /* X8 或 X7 → 右转：左轮原速、右轮 0 */
-                state.island_turn_l = ISLAND_TURN_FAST;
-                state.island_turn_r = ISLAND_TURN_SLOW;
-                state.island_turn_until = now + ISLAND_TURN_MS;
-            }
         }
 
         /* 检测到 X1/X8：写入草稿（后续 X1/X8 变不变都不影响） */
