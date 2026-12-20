@@ -80,7 +80,6 @@ enum {
 static struct {
     int running, finished;
     int left, right;
-    unsigned mask;
     int curve_mode;      /* 1 = 弯道模式（多边形/缓弯） */
     int curve_in_cnt, curve_out_cnt;
     uint32_t rev_until;      /* 反转保持到什么时候 */
@@ -178,9 +177,6 @@ void follow_stop(void)
 int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
-int follow_left_pwm(void)  { return state.left; }
-int follow_mask(void)      { return (int)state.mask; }
-int follow_right_pwm(void) { return state.right; }
 
 /* 上下岛拐弯期间独占输出。 */
 static int drive_junction(uint32_t now)
@@ -222,7 +218,6 @@ void follow_tick(int ms)
     /* 一拍只读一次灰度：fresh、mask、十字判定必须来自同一次读数，
      * 否则两次读数之间跳变会让"新亮"和"十字"对不上。 */
     m = (unsigned)track_mask() & 0xFFU;
-    state.mask = m;
     if (!track_ok()) {
         state.pd_valid = 0;
         state.cross_run = 0;
@@ -337,8 +332,9 @@ void follow_tick(int ms)
 		state.center_lost_at = now;
 	}
 
-	if (cross) {
-		/* 弱信号去抖期间先直行，避免外侧探头抢转。 */
+	if (cross && (int32_t)(state.rev_until - now) <= 0 && !state.rev_pending) {
+		/* 弱信号去抖期间先直行，避免外侧探头抢转；
+		 * 正在反转/等草稿时不打断（1~2 帧的毛刺不能把转弯拽直）。 */
 		state.clear_since = 0;
 		state.pd_valid = 0;
 		drive(CROSS_PWM, CROSS_PWM, SLEW_NORMAL);
@@ -518,6 +514,8 @@ void follow_tick(int ms)
                     state.wide_run = 0;
                     state.islands_up++;
                     state.dseq_state = 0;      /* 进岛那一下会扫过 X1~X3，别当成出岛 */
+                    state.cross_latched = 0;
+                    state.cross_clear = 0;
                     state.island_since = now;
                     state.seq_state = 0;
                     state.junction_start = now + ISLAND_UP_DELAY_MS;
@@ -537,6 +535,8 @@ void follow_tick(int ms)
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
                     state.need_clear = 1;      /* 必须先离开岛口 */
+                    state.cross_latched = 0;
+                    state.cross_clear = 0;
                     /* 出岛拐完 300ms 内不许反转：落地那一刻 X4/X5 常是灭的，
                      * 不挡的话"中线全灭立即反转"会立刻把车拉回岛里。 */
                     state.island_turn_until = 0;   /* 锁死：下岛瞬间掐掉残留的差速拐 */
