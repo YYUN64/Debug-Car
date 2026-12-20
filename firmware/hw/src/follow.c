@@ -66,6 +66,7 @@ enum {
     REV_PWM = 300,           /* 原地反转的力度 */
     LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
     DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
+    REV_LOST_MS = 1000,      /* 扫到 X1/X8 后丢线（X4/X5 灭）多久内还补转 */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -396,7 +397,9 @@ void follow_tick(int ms)
         && !state.need_clear && state.seq_state != 5
         && (int32_t)(state.rev_until - now) <= 0
         && (int32_t)(state.rev_cool_until - now) <= 0
-        && (state.rev_pending || (m & 0x81U) != 0U || count == 0)) {
+        && (state.rev_pending || (m & 0x81U) != 0U || count == 0
+            || (state.last_side != 0
+                && (now - state.last_side_at) <= REV_LOST_MS))) {
         int side = 0;
 
         if (m & 0x01U)      side = -1;
@@ -405,6 +408,10 @@ void follow_tick(int ms)
 		else if (count == 0
 		         && (now - state.last_side_at) <= LOST_SIDE_MS) {
 			side = state.last_side;      /* 刚看到过外侧才掉头，断路直行 */
+		}
+		else if (state.last_side != 0
+		         && (now - state.last_side_at) <= REV_LOST_MS) {
+			side = state.last_side;      /* 保底：草稿被取消后又丢线，补转 */
 		}
 
         if (side != 0) {
@@ -603,6 +610,12 @@ void follow_tick(int ms)
 	if (!state.in_island && !state.cross_lock && !state.need_clear
 	    && (int32_t)(state.rev_cool_until - now) <= 0) {
 		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
+
+		/* 扫到就记住方向：草稿即使被岛口图案屏蔽，后面丢线还能补转。 */
+		if (side != 0) {
+			state.last_side = side;
+			state.last_side_at = now;
+		}
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
 		if (side != 0 && !(state.seq_state >= 2 && side > 0
