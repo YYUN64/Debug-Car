@@ -331,7 +331,10 @@ void follow_tick(int ms)
         }
 
         if (done == 0U) {
-            drive(state.rev_left, state.rev_right, SLEW_NORMAL);
+            /* 反转要瞬发：走斜率的话，外侧轮要从 +360 慢慢降到 -300，
+             * 前 100ms 还在往前推——表现就是"直角转弯突然加速"。
+             * 只有循迹修正才需要柔和。 */
+            drive(state.rev_left, state.rev_right, 1000);
             return;
         }
 
