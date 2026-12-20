@@ -405,7 +405,11 @@ void follow_tick(int ms)
         && (state.rev_pending || (m & 0x81U) != 0U || count == 0)) {
         int side = 0;
 
-        if (m & 0x01U)      side = -1;
+        if ((m & 0x81U) == 0x81U) {
+            /* 两侧最外侧同时亮：按线的重心选边，别固定选左。 */
+            side = (sum > 0) ? 1 : (sum < 0) ? -1 : 0;
+        }
+        else if (m & 0x01U) side = -1;
         else if (m & 0x80U) side = 1;
 		else if (state.rev_pending) side = -state.rev_side;
 		else if (count == 0
@@ -608,7 +612,15 @@ void follow_tick(int ms)
 	/* 普通直角登记不能被拐后直行提前返回吞掉。 */
 	if (!state.in_island && !state.cross_lock && !state.need_clear
 	    && (int32_t)(state.rev_cool_until - now) <= 0) {
-		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
+		int side;
+
+		if ((m & 0x81U) == 0x81U) {
+			/* 两侧最外侧同时亮：按重心选边（原来固定选左，右弯就会左转）。 */
+			side = (sum > 0) ? 1 : (sum < 0) ? -1 : 0;
+		}
+		else if (m & 0x01U) side = -1;
+		else if (m & 0x80U) side = 1;
+		else side = 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
 		if (side != 0) {
