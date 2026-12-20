@@ -605,8 +605,7 @@ void follow_tick(int ms)
 		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
-		if (side != 0 && !(state.seq_state >= 2 && side > 0
-		                  && (m & 0x18U) && !(m & 0x20U))) {
+		if (side != 0) {
 			state.last_side = side;
 			state.last_side_at = now;
 			state.rev_pending = 1;
