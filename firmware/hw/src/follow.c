@@ -619,7 +619,7 @@ void follow_tick(int ms)
             && !state.need_clear
             && (int32_t)(state.island_turn_until - now) <= 0) {
             /* 岛上只会右转，X1 不参与（X1 留给下岛序列判定）。 */
-            if (m & 0xE0U) {                   /* X8/X7/X6 → 右转：左轮原速、右轮 0 */
+            if (m & 0xC0U) {                   /* 回到 X8/X7：加 X6 会一直在岛边触发、切进岛内 */
                 state.island_turn_l = ISLAND_TURN_FAST;
                 state.island_turn_r = ISLAND_TURN_SLOW;
                 state.island_turn_until = now + ISLAND_TURN_MS;
