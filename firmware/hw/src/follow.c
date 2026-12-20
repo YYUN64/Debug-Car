@@ -30,7 +30,6 @@ enum {
     STRAIGHT_PWM = 280,      /* 直线基速（220 -> 250 -> 280，逐步提） */
     CROSS_PWM = 380,          /* 过十字/宽线：直线段，确认安全，可以快 */
 
-    KD = 2,
 
     SLEW_NORMAL = 35,          /* 每 5ms 每轮允许变化的 PWM */
     SLEW_TURN = 85,
@@ -587,7 +586,7 @@ void follow_tick(int ms)
 		int side = (m & 0x01U) ? -1 : (m & 0x80U) ? 1 : 0;
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
-		if (side != 0 && !(state.seq_state != 0 && side > 0
+		if (side != 0 && !(state.seq_state >= 2 && side > 0
 		                  && (m & 0x18U) && !(m & 0x20U))) {
 			state.last_side = side;
 			state.rev_pending = 1;
