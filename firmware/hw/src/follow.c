@@ -37,7 +37,7 @@ enum {
     I2C_FAIL_MS = 100,
 
 
-    JUNCTION_MS = 140,       /* 下岛拐弯：220 右转太过，按上岛比例收到 140 */
+    JUNCTION_MS = 100,       /* 下岛拐弯：220 右转太过，按上岛比例收到 100 */
     JUNCTION_IN_MS = 130,    /* 上岛拐弯（与下岛 140 不同，按车主要求 +30ms） */
     ISLAND_UP_DELAY_MS = 0,     /* 上岛：序列齐了立即拐（实测这样最丝滑） */
     ISLAND_DOWN_DELAY_MS = 250, /* 下岛：保留 250ms，动它下岛序列就不触发了 */
@@ -46,7 +46,7 @@ enum {
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
     ISLAND_CLEAR_MS = 350,    /* 下岛后窄线清场时间（800 会把第二个岛锁死） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
-    AFTER_STRAIGHT_MS = 400,  /* 拐后强制直行的时长（600 -> 400，时间收短） */
+    AFTER_STRAIGHT_MS = 600,  /* 拐后强制直行的时长 */
     AFTER_STRAIGHT_PWM = 540, /* 出岛后那段直线（680 -> 540，速度收一点） */
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
@@ -198,14 +198,16 @@ static int drive_junction(uint32_t now)
 
 	state.pd_valid = 0;
 	if ((int32_t)(now - state.junction_start) < 0) {
-		drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
+		/* 脚本直行也要带右轮补偿，否则右轮偏慢会让车往右甩。 */
+		drive(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
 	}
 	else if ((int32_t)(state.junction_until - now) > 0) {
 		drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
 	}
 	else {
 		int sp = state.in_island ? STRAIGHT_PWM : AFTER_STRAIGHT_PWM;
-		drive(sp, sp, SLEW_NORMAL);
+		/* 出岛强制直行同样要带右轮补偿：第二个岛的 600ms 直行会往右偏出线。 */
+		drive(sp, sp + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
 	}
 	return 1;
 }
