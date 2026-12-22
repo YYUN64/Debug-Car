@@ -74,6 +74,7 @@ enum {
     BOOST_DELTA = 80,        /* 长直道提速：两轮各加 80（280 -> 360） */
     BOOST_AFTER_MS = 1000,   /* X4/X5 连续亮多久算长直道（1s） */
     CENTER_GAP_MS = 70,      /* 中间两路短暂灭掉（<70ms）不清零长直道计时（30 太小，直道常抖） */
+    RIGHT_TRIM_STRAIGHT = 15, /* 直线右轮补偿：实测直线右轮偏慢，两轮都居中时给右轮加一点 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -767,6 +768,12 @@ void follow_tick(int ms)
 		}
 		if (state.left < 0) state.left = 0;
 		if (state.right < 0) state.right = 0;
+
+        /* 直线右轮补偿：两轮都居中（X4+X5 都亮）时给右轮加一点，
+         * 抵消电机个体差异；弯道里不加，免得干扰差速。 */
+        if ((m & 0x18U) == 0x18U) {
+            state.right += RIGHT_TRIM_STRAIGHT;
+        }
 
         /* 长直道提速：两轮同时加同一个量，差速不变。
          * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
