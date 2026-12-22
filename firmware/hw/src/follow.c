@@ -38,7 +38,7 @@ enum {
 
 
     JUNCTION_MS = 140,       /* 下岛拐弯：220 右转太过，按上岛比例收到 140 */
-    JUNCTION_IN_MS = 100,    /* 上岛拐弯：130 仍转过头，再收到 100 */
+    JUNCTION_IN_MS = 130,    /* 上岛拐弯（与下岛 140 不同，按车主要求 +30ms） */
     ISLAND_UP_DELAY_MS = 0,     /* 上岛：序列齐了立即拐（实测这样最丝滑） */
     ISLAND_DOWN_DELAY_MS = 250, /* 下岛：保留 250ms，动它下岛序列就不触发了 */
     ISLAND_START_CROSSES = 2, /* 前两个十字之前不启用岛判据 */
