@@ -773,9 +773,9 @@ void follow_tick(int ms)
 
         /* 直线右轮补偿：两轮都居中（X4+X5 都亮）时给右轮加一点，
          * 抵消电机个体差异；弯道里不加，免得干扰差速。 */
-        if ((m & 0x18U) == 0x18U) {
+        /* if ((m & 0x18U) == 0x18U) {
             state.right += RIGHT_TRIM_STRAIGHT;
-        }
+        } */
 
         /* 长直道提速：两轮同时加同一个量，差速不变。
          * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
