@@ -46,8 +46,10 @@ enum {
     ISLAND_COOL_MS = 1500,    /* 出岛后 1.5s 内不再认新入口 */
     ISLAND_CLEAR_MS = 350,    /* 下岛后窄线清场时间（800 会把第二个岛锁死） */
     SEQ_WINDOW_MS = 700,      /* 序列必须在这段时间内走完（高速下放宽） */
-    AFTER_STRAIGHT_MS = 600,  /* 拐后强制直行的时长 */
+    AFTER_STRAIGHT_MS = 600,  /* 拐后强制直行的时长（下岛） */
+    AFTER_STRAIGHT_UP_MS = 350, /* 上岛拐后直行的时长（600 太长） */
     AFTER_STRAIGHT_PWM = 540, /* 出岛后那段直线（680 -> 540，速度收一点） */
+    AFTER_STRAIGHT_UP_PWM = 360, /* 上岛拐后直行的速度（原来 280 偏慢） */
     JUNCTION_LEFT = 520,     /* 定时拐弯（上/下岛）的左轮，不是岛内差速 */
     JUNCTION_RIGHT = -200,   /* 右拐：右轮反转 */
     ISLAND_TURN_MS = 120,    /* 岛上遇到 X1/X8：差速拐一下，不反转 */
@@ -74,7 +76,6 @@ enum {
     BOOST_DELTA = 80,        /* 长直道提速：两轮各加 80（280 -> 360） */
     BOOST_AFTER_MS = 1000,   /* X4/X5 连续亮多久算长直道（1s） */
     CENTER_GAP_MS = 70,      /* 中间两路短暂灭掉（<70ms）不清零长直道计时（30 太小，直道常抖） */
-    RIGHT_TRIM_STRAIGHT = 15, /* 直线右轮补偿：实测直线右轮偏慢，两轮都居中时给右轮加一点 */
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -198,16 +199,14 @@ static int drive_junction(uint32_t now)
 
 	state.pd_valid = 0;
 	if ((int32_t)(now - state.junction_start) < 0) {
-		/* 脚本直行也要带右轮补偿，否则右轮偏慢会让车往右甩。 */
-		drive(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
+		drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
 	}
 	else if ((int32_t)(state.junction_until - now) > 0) {
 		drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
 	}
 	else {
-		int sp = state.in_island ? STRAIGHT_PWM : AFTER_STRAIGHT_PWM;
-		/* 出岛强制直行同样要带右轮补偿：第二个岛的 600ms 直行会往右偏出线。 */
-		drive(sp, sp + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
+		int sp = state.in_island ? AFTER_STRAIGHT_UP_PWM : AFTER_STRAIGHT_PWM;
+		drive(sp, sp, SLEW_NORMAL);
 	}
 	return 1;
 }
@@ -588,7 +587,7 @@ void follow_tick(int ms)
                     state.seq_state = 0;
                     state.junction_start = now + ISLAND_UP_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_IN_MS;
-                    state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.straight_until = state.junction_until + AFTER_STRAIGHT_UP_MS;
                     state.junction_active = 1;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -770,12 +769,6 @@ void follow_tick(int ms)
 		}
 		if (state.left < 0) state.left = 0;
 		if (state.right < 0) state.right = 0;
-
-        /* 直线右轮补偿：两轮都居中（X4+X5 都亮）时给右轮加一点，
-         * 抵消电机个体差异；弯道里不加，免得干扰差速。 */
-        /* if ((m & 0x18U) == 0x18U) {
-            state.right += RIGHT_TRIM_STRAIGHT;
-        } */
 
         /* 长直道提速：两轮同时加同一个量，差速不变。
          * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
