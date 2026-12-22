@@ -37,7 +37,7 @@ enum {
     I2C_FAIL_MS = 100,
 
 
-    JUNCTION_MS = 220,       /* 下岛拐弯持续多久 */
+    JUNCTION_MS = 140,       /* 下岛拐弯：220 右转太过，按上岛比例收到 140 */
     JUNCTION_IN_MS = 100,    /* 上岛拐弯：130 仍转过头，再收到 100 */
     ISLAND_UP_DELAY_MS = 0,     /* 上岛：序列齐了立即拐（实测这样最丝滑） */
     ISLAND_DOWN_DELAY_MS = 250, /* 下岛：保留 250ms，动它下岛序列就不触发了 */
