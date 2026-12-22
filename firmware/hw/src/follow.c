@@ -117,6 +117,7 @@ static struct {
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
     uint32_t island_since;        /* 进岛时刻 */
     uint32_t exit_cool_until;     /* 出岛冷却到什么时候 */
+    int junction_active;          /* 上下岛脚本运行中（独占电机直到直行结束） */
     uint32_t junction_until;
     uint32_t junction_start;      /* 什么时候真正开始拐 */
     int in_island;                /* 1 = 已经在岛上（上过岛才允许判下岛） */
@@ -185,17 +186,25 @@ int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
 
-/* 上下岛拐弯期间独占输出。 */
+/* 上下岛脚本独占电机，直到转弯后的直行结束。 */
 static int drive_junction(uint32_t now)
 {
-	if ((int32_t)(state.junction_until - now) <= 0) return 0;
+	if (!state.junction_active) return 0;
+	if ((int32_t)(state.straight_until - now) <= 0) {
+		state.junction_active = 0;
+		return 0;
+	}
 
 	state.pd_valid = 0;
 	if ((int32_t)(now - state.junction_start) < 0) {
 		drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
 	}
-	else {
+	else if ((int32_t)(state.junction_until - now) > 0) {
 		drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
+	}
+	else {
+		int sp = state.in_island ? STRAIGHT_PWM : AFTER_STRAIGHT_PWM;
+		drive(sp, sp, SLEW_NORMAL);
 	}
 	return 1;
 }
@@ -577,6 +586,7 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_UP_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_IN_MS;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.junction_active = 1;
                     state.rev_pending = 0;
                     state.rev_until = 0;
                     state.last_side = 0;
@@ -602,6 +612,7 @@ void follow_tick(int ms)
                     state.junction_start = now + ISLAND_DOWN_DELAY_MS;
                     state.junction_until = state.junction_start + JUNCTION_MS;
                     state.straight_until = state.junction_until + AFTER_STRAIGHT_MS;
+                    state.junction_active = 1;
                     state.rev_cool_until = state.junction_until + 300;
                     state.rev_pending = 0;
                     state.rev_until = 0;
@@ -670,18 +681,6 @@ void follow_tick(int ms)
 			state.rev_side = -side;
 		}
 	}
-
-#if ISLAND_ENABLE
-	if ((int32_t)(state.straight_until - now) > 0) {
-		if ((m & 0x18U) != 0U) {
-			int sp = state.in_island ? STRAIGHT_PWM : AFTER_STRAIGHT_PWM;
-
-			drive(sp, sp, SLEW_NORMAL);
-			return;
-		}
-		state.straight_until = 0;
-	}
-#endif
 
 	if (count == 0) {
 		state.pd_valid = 0;
