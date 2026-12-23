@@ -400,13 +400,13 @@ void follow_tick(int ms)
 	    && (int32_t)(state.exit_cool_until - now) <= 0) {
 		/* 中线丢失 / 左侧 X1~X3 出黑 / 正在反转 / 识别超时 → 取消。 */
 		/* 只看中线与右侧（X4~X8）：X1~X3 都不参与取消判断。 */
-		if (!(m & 0x18U) || state.rev_pending || state.rev_until ||
+		if (!(m & 0x1FU) || state.rev_pending || state.rev_until ||
 		    (state.seq_state && now - state.seq_t >= ISLAND_HOLD_MS)) {
 			state.seq_state = 0;
 		}
 		else {
 			/* 起始：上一帧 X6~X8 都灭、中线至少一路亮；现在 X8 亮、X6 灭。 */
-			if (!state.seq_state && (prev & 0xE0U) == 0U && (prev & 0x18U)
+			if (!state.seq_state && (prev & 0xE0U) == 0U && (prev & 0x1FU)
 			    && (m & 0xA0U) == 0x80U) {
 				state.seq_state = 1;
 				state.seq_t = now;
@@ -417,7 +417,7 @@ void follow_tick(int ms)
 			if (state.seq_state && !(m & 0xE0U)) {
 				/* 完成：X6~X8 全灭、中线至少一路还亮（不要求两路同时亮）。 */
 				state.seq_state = (state.seq_state == 3
-				                   && (m & 0x18U) != 0U) ? 5 : 0;
+				                   && (m & 0x1FU) != 0U) ? 5 : 0;
 			}
 			if (state.seq_state >= 1 && state.seq_state <= 3) {
 				int sp = clamp((state.left + state.right) / 2,
