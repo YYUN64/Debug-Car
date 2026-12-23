@@ -68,7 +68,7 @@ enum {
     REV_PWM = 300,           /* 原地反转的力度 */
     LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
     DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
-    ISLAND_HOLD_MS = 120,    /* V 序列推进中，先扣住直角草稿多久（序列停了就放行） */
+    ISLAND_HOLD_MS = 120,    /* 上岛识别保护时间：从 X8 首次出现开始，中间不续期 */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -113,7 +113,7 @@ static struct {
     int narrow_run;                      /* 连续窄线帧数，够了才解锁 */
     unsigned prev_mask;           /* 上一拍的灰度，用来找"新亮"的探头 */
     unsigned fresh;               /* 本拍新亮的探头 */
-    int seq_state;                /* 上岛 V 型序列走到第几步 */
+    int seq_state;                /* 上岛识别走到第几步（1~3 收 X8/X7/X6，5 = 识别完成） */
     int dseq_state;               /* 下岛已收集的 X1/X2/X3 位 */
     uint32_t seq_t;               /* 上岛最近一步 / 下岛收集起点 */
     uint32_t straight_until;      /* 拐完之后强制直走到什么时候 */
@@ -255,7 +255,8 @@ void follow_tick(int ms)
     state.i2c_failed = 0;
 
 #if ISLAND_ENABLE
-    state.fresh = m & ~state.prev_mask;
+    unsigned prev = state.prev_mask;
+    state.fresh = m & ~prev;
     state.prev_mask = m;
 #endif
 
@@ -386,31 +387,38 @@ void follow_tick(int ms)
 	}
 
 #if ISLAND_ENABLE
-	/* V 序列先观察本帧；同向可连跳，折返必须等下一帧的新亮。 */
+	/* 上岛识别：主线 X4/X5 → 右侧支线 X8 出现 → 依次收 X7、X6 →
+	 * 三者全灭且只剩 X4/X5 时，说明已经过了岛口，执行上岛脚本。
+	 * 识别期间保持左右同速直行，暂停普通循迹和新的直角反转。 */
 	if (!state.in_island && !state.cross_lock && !state.need_clear
 	    && state.cross_total >= ISLAND_START_CROSSES
 	    && (int32_t)(state.exit_cool_until - now) <= 0) {
-		unsigned fresh = state.fresh;
-
-		if (state.seq_state != 0 && (now - state.seq_t) > SEQ_WINDOW_MS) {
+		/* 中线丢失 / 左侧 X1~X3 出黑 / 正在反转 / 识别超时 → 取消。 */
+		if (!(m & 0x18U) || (m & 0x07U) || state.rev_pending || state.rev_until ||
+		    (state.seq_state && now - state.seq_t >= ISLAND_HOLD_MS)) {
 			state.seq_state = 0;
 		}
-		if (state.seq_state == 0 && (fresh & 0x80U)) {
-			state.seq_state = 1; state.seq_t = now;
-		}
-		if (state.seq_state == 1 && (fresh & 0x40U)) {
-			state.seq_state = 2; state.seq_t = now;
-		}
-		if (state.seq_state == 2 && (fresh & 0x20U)) {
-			state.seq_state = 3; state.seq_t = now;
-		}
 		else {
-			if (state.seq_state == 3
-			    && ((fresh & 0x40U) || ((m & 0x60U) == 0x40U))) {
-				state.seq_state = 4; state.seq_t = now;
+			if (!state.seq_state && prev == 0x18U && (m & 0xA0U) == 0x80U) {
+				state.seq_state = 1;
+				state.seq_t = now;
 			}
-			if (state.seq_state == 4 && (fresh & 0x80U)) {
-				state.seq_state = 5; state.seq_t = now;
+			if (state.seq_state == 1 && (m & 0x40U)) state.seq_state = 2;
+			if (state.seq_state == 2 && (m & 0x20U)) state.seq_state = 3;
+
+			if (state.seq_state && !(m & 0xE0U)) {
+				state.seq_state = (state.seq_state == 3 && m == 0x18U) ? 5 : 0;
+			}
+			if (state.seq_state >= 1 && state.seq_state <= 3) {
+				int sp = clamp((state.left + state.right) / 2,
+				               STRAIGHT_PWM, PWM_MAX);
+				if (m & 0x80U) {
+					state.last_side = 1;
+					state.last_side_at = now;
+				}
+				state.pd_valid = 0;
+				drive(sp, sp, SLEW_NORMAL);
+				return;
 			}
 		}
 	}
@@ -559,7 +567,7 @@ void follow_tick(int ms)
             }
 
             /* 下岛之后要先在窄线上走够一段时间，确认真的离开了岛口，
-             * 否则出岛那一刻 V 型序列会立刻把车又判成"上岛"。 */
+             * 否则出岛那一刻上岛识别会立刻把车又判成"上岛"。 */
             if (state.need_clear) {
                 if (narrow_center) {
                     if (state.clear_since == 0) state.clear_since = now;
@@ -664,7 +672,7 @@ void follow_tick(int ms)
 
 		/* 只屏蔽可认岛的右侧分离图案，左侧外沿仍可登记。 */
 		/* V 序列正在推进时先别抢反转：岛口 X8→X7→X6→X7→X8 要 100ms 左右，
-		 * 35ms 就起转会把车拐进岛内。序列一停（>ISLAND_HOLD_MS 没进展）
+		 * 35ms 就起转会把车拐进岛内。识别一停（>ISLAND_HOLD_MS 没进展）
 		 * 就恢复普通直角翻转，避免那个固定位置的直角冲出去。 */
 		/* 扫到就记住方向和时间：草稿被"序列扣住"时，后面全灭兜底
 		 * （X4/X5 灭 + 200ms 内见过外侧）还要靠它来决定往哪边转。 */
