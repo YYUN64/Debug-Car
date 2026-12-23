@@ -70,6 +70,7 @@ enum {
     DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
     ISLAND_HOLD_MS = 120,    /* 上岛识别保护时间：从 X8 首次出现开始，中间不续期 */
     RIGHT_TRIM_STRAIGHT = 12, /* 直线右轮补偿：右轮略慢，直线时给右轮加一点 */
+    BOOST_TRIM_EXTRA = 8,     /* 提速时再给右轮多补 8（高 PWM 下右轮更慢） */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -402,7 +403,8 @@ void follow_tick(int ms)
 			state.seq_state = 0;
 		}
 		else {
-			if (!state.seq_state && prev == 0x18U && (m & 0xA0U) == 0x80U) {
+			if (!state.seq_state && (prev & 0xF8U) == 0x18U
+			    && (m & 0xA0U) == 0x80U) {
 				state.seq_state = 1;
 				state.seq_t = now;
 			}
@@ -410,7 +412,8 @@ void follow_tick(int ms)
 			if (state.seq_state == 2 && (m & 0x20U)) state.seq_state = 3;
 
 			if (state.seq_state && !(m & 0xE0U)) {
-				state.seq_state = (state.seq_state == 3 && m == 0x18U) ? 5 : 0;
+				state.seq_state = (state.seq_state == 3
+				                   && (m & 0xF8U) == 0x18U) ? 5 : 0;
 			}
 			if (state.seq_state >= 1 && state.seq_state <= 3) {
 				int sp = clamp((state.left + state.right) / 2,
@@ -791,7 +794,7 @@ void follow_tick(int ms)
         if (state.center_ok
             && (now - state.center_since) > BOOST_AFTER_MS) {
             state.left  += BOOST_DELTA;
-            state.right += BOOST_DELTA;
+            state.right += BOOST_DELTA + BOOST_TRIM_EXTRA;
         }
 
         if (state.left > PWM_MAX) state.left = PWM_MAX;
