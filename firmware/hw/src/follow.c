@@ -331,7 +331,9 @@ void follow_tick(int ms)
 
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched
 		    && state.seq_state == 0 && !state.junction_active
-		    && state.islands_up != 1 && !state.need_clear
+		    /* 方案 A：两个岛都上过才允许计终点十字（识别失败时宁可跑圈不结束，
+		     * 也不在岛口误停）。原来是 islands_up != 1。 */
+		    && state.islands_up >= 2 && !state.need_clear
 		    /* 出岛后 1.5s 内不认终点十字：出岛岔口本身就是 X2+X7 宽黑，
 		     * 会被当成最后一个十字直接判定跑完（车子在岛口停住）。 */
 		    && (int32_t)(state.exit_cool_until - now) <= 0) {
