@@ -279,7 +279,7 @@ void follow_tick(int ms)
 			 * 那正是"弱十字"判据。V 序列走到第 3 步以后（已经在认岛），
 			 * 不再把 X2+X7 当十字，否则 cross_lock 会把 seq_state 清零、
 			 * 上岛永远走不完。真正的十字一定伴随宽黑（>=6 路）。 */
-			int in_vseq = (state.seq_state >= 3
+			int in_vseq = (state.seq_state >= 1
 			               && state.cross_total >= ISLAND_START_CROSSES);
 
 			cross = (count >= 6) || (!in_vseq && ((m & 0x42U) == 0x42U));
@@ -329,6 +329,7 @@ void follow_tick(int ms)
 		}
 
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched
+		    && state.seq_state == 0 && !state.junction_active
 		    && state.islands_up != 1 && !state.need_clear
 		    /* 出岛后 1.5s 内不认终点十字：出岛岔口本身就是 X2+X7 宽黑，
 		     * 会被当成最后一个十字直接判定跑完（车子在岛口停住）。 */
@@ -395,7 +396,8 @@ void follow_tick(int ms)
 	    && state.cross_total >= ISLAND_START_CROSSES
 	    && (int32_t)(state.exit_cool_until - now) <= 0) {
 		/* 中线丢失 / 左侧 X1~X3 出黑 / 正在反转 / 识别超时 → 取消。 */
-		if (!(m & 0x18U) || (m & 0x03U) || state.rev_pending || state.rev_until ||
+		/* 只看中线与右侧（X4~X8）：X1~X3 都不参与取消判断。 */
+		if (!(m & 0x18U) || state.rev_pending || state.rev_until ||
 		    (state.seq_state && now - state.seq_t >= ISLAND_HOLD_MS)) {
 			state.seq_state = 0;
 		}
