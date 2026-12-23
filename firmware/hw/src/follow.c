@@ -69,6 +69,7 @@ enum {
     LOST_SIDE_MS = 200,      /* 全灭后多久内还记得外侧方向（超过就直行） */
     DARK_TURN_MS = 80,       /* 十字锁期间中线连续灭多久，就认定是"被判成十字的直角"，恢复反转 */
     ISLAND_HOLD_MS = 120,    /* 上岛识别保护时间：从 X8 首次出现开始，中间不续期 */
+    RIGHT_TRIM_STRAIGHT = 12, /* 直线右轮补偿：右轮略慢，直线时给右轮加一点 */
     DRAFT_PWM = 150,         /* 草稿等待期的速度（原来 290，白跑 3cm） */
     REV_MIN_EXIT_MS = 30,    /* 起转后多久内不认退出（60 太长，弧线多转 20°） */
     REV_MAX_MS = 500,        /* 硬上限，防止画大圈 */
@@ -199,14 +200,14 @@ static int drive_junction(uint32_t now)
 
 	state.pd_valid = 0;
 	if ((int32_t)(now - state.junction_start) < 0) {
-		drive(STRAIGHT_PWM, STRAIGHT_PWM, SLEW_NORMAL);
+		drive(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
 	}
 	else if ((int32_t)(state.junction_until - now) > 0) {
 		drive(JUNCTION_LEFT, JUNCTION_RIGHT, SLEW_TURN);
 	}
 	else {
 		int sp = state.in_island ? AFTER_STRAIGHT_UP_PWM : AFTER_STRAIGHT_PWM;
-		drive(sp, sp, SLEW_NORMAL);
+		drive(sp, sp + RIGHT_TRIM_STRAIGHT, SLEW_NORMAL);
 	}
 	return 1;
 }
@@ -394,7 +395,7 @@ void follow_tick(int ms)
 	    && state.cross_total >= ISLAND_START_CROSSES
 	    && (int32_t)(state.exit_cool_until - now) <= 0) {
 		/* 中线丢失 / 左侧 X1~X3 出黑 / 正在反转 / 识别超时 → 取消。 */
-		if (!(m & 0x18U) || (m & 0x07U) || state.rev_pending || state.rev_until ||
+		if (!(m & 0x18U) || (m & 0x03U) || state.rev_pending || state.rev_until ||
 		    (state.seq_state && now - state.seq_t >= ISLAND_HOLD_MS)) {
 			state.seq_state = 0;
 		}
@@ -777,6 +778,11 @@ void follow_tick(int ms)
 		}
 		if (state.left < 0) state.left = 0;
 		if (state.right < 0) state.right = 0;
+
+        /* 直线右轮补偿：两轮都居中时给右轮加一点，抵消右轮略慢。 */
+        if ((m & 0x18U) == 0x18U) {
+            state.right += RIGHT_TRIM_STRAIGHT;
+        }
 
         /* 长直道提速：两轮同时加同一个量，差速不变。
          * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
