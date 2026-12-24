@@ -42,10 +42,7 @@ enum {
      * 先按 200/3 取整到 5ms 周期，实际 30° 需根据地面和电量标定。 */
     JUNCTION_PWM = 360,
     JUNCTION_IN_MS = 65,
-    JUNCTION_MS = 130,         /* 下岛 */
-    EXIT_OUTER_PWM = 520,
-    EXIT_INNER_PWM = -200,
-    ISLAND_DOWN_DELAY_MS = 250,
+    JUNCTION_OUT_MS = 65,      /* 下岛角度可独立标定 */
     AFTER_STRAIGHT_UP_MS = 350,
     AFTER_STRAIGHT_UP_PWM = 360,
     AFTER_STRAIGHT_MS = 600,
@@ -53,7 +50,6 @@ enum {
     ISLAND_MIN_MS = 2000,
     ISLAND_COOL_MS = 1500,
     ISLAND_CLEAR_MS = 350,
-    SEQ_WINDOW_MS = 700,
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
@@ -78,14 +74,12 @@ static struct {
     int cross_run, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
 
-    int islands_up, in_island, island_side;
+    int islands_up, in_island;
     uint32_t island_since, exit_cool_until;
-    unsigned exit_seen;
-    uint32_t exit_started;
     int need_clear;
     uint32_t clear_since;
-    int junction_active;
-    uint32_t junction_start, junction_until, straight_until;
+    int junction_side;
+    uint32_t junction_until, straight_until;
 } state;
 
 static void beep(uint32_t duration)
@@ -139,10 +133,10 @@ int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
 
-static void start_junction(uint32_t now, int entering)
+static void start_junction(uint32_t now, int entering, int side)
 {
     state.in_island = entering;
-    state.exit_seen = 0;
+    state.junction_side = side;
     state.cross_latched = 0;
     state.cross_clear = 0;
     state.pending_side = 0;
@@ -157,30 +151,23 @@ static void start_junction(uint32_t now, int entering)
         state.need_clear = 1;
         state.clear_since = 0;
     }
-    state.junction_start = now + (entering ? 0 : ISLAND_DOWN_DELAY_MS);
-    state.junction_until = state.junction_start + (entering ? JUNCTION_IN_MS : JUNCTION_MS);
+    state.junction_until = now + (entering ? JUNCTION_IN_MS : JUNCTION_OUT_MS);
     state.straight_until = state.junction_until
                          + (entering ? AFTER_STRAIGHT_UP_MS : AFTER_STRAIGHT_MS);
-    state.junction_active = 1;
     led1_set(entering);
 }
 
 /* 上下岛期间锁定方向，传感器扫过其它支线也不改向。 */
 static int drive_junction(uint32_t now)
 {
-    if (!state.junction_active) return 0;
+    if (!state.junction_side) return 0;
     if ((int32_t)(state.straight_until - now) <= 0) {
-        state.junction_active = 0;
+        state.junction_side = 0;
         return 0;
     }
 
-    if ((int32_t)(now - state.junction_start) < 0) {
-        motor_set(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
-    }
-    else if ((int32_t)(state.junction_until - now) > 0) {
-        if (state.in_island) pivot(state.island_side, JUNCTION_PWM);
-        else if (state.island_side > 0) motor_set(EXIT_OUTER_PWM, EXIT_INNER_PWM);
-        else motor_set(EXIT_INNER_PWM, EXIT_OUTER_PWM);
+    if ((int32_t)(state.junction_until - now) > 0) {
+        pivot(state.junction_side, JUNCTION_PWM);
     }
     else {
         int sp = state.in_island ? AFTER_STRAIGHT_UP_PWM : AFTER_STRAIGHT_PWM;
@@ -259,32 +246,14 @@ static void update_center(uint32_t now, unsigned m)
     }
 }
 
-/* 上岛要求外沿与中线同时压黑。连续的 X1~X4 / X5~X8 是直角宽带，
+/* 上下岛要求外沿与中线同时压黑。连续的 X1~X4 / X5~X8 是直角宽带，
  * 两段之间至少有一路白才是分支。两端同时压黑时不猜方向。 */
-static int island_entry(unsigned m)
+static int branch_side(unsigned m)
 {
     if (!(m & CENTER)) return 0;
     if ((m & OUTER) == 0x01U && (m & 0x0FU) != 0x0FU) return -1;
     if ((m & OUTER) == 0x80U && (m & 0xF0U) != 0xF0U) return 1;
     return 0;
-}
-
-/* 右岛出口按 X1 起始收齐 X1~X3，左岛镜像为 X8 起始收齐 X8~X6。 */
-static int island_exit(uint32_t now, unsigned m)
-{
-    unsigned outer = state.island_side > 0 ? 0x01U : 0x80U;
-    unsigned mask = state.island_side > 0 ? 0x07U : 0xE0U;
-
-    if (now - state.island_since < ISLAND_MIN_MS) return 0;
-    if (state.exit_seen && now - state.exit_started > SEQ_WINDOW_MS) {
-        state.exit_seen = 0;
-    }
-    if (!state.exit_seen) {
-        if (!(m & outer)) return 0;
-        state.exit_started = now;
-    }
-    state.exit_seen |= m & mask;
-    return state.exit_seen == mask;
 }
 
 /* 岛上顶点与普通直角共用反转逻辑。先登记方向，只有有效的全灭帧能起转。 */
@@ -306,7 +275,7 @@ static int drive_corner(uint32_t now, unsigned m, int count)
         return 0;
     }
 
-    if (state.cross_lock || state.need_clear || state.exit_seen
+    if (state.cross_lock || state.need_clear
         || (int32_t)(state.rev_cool_until - now) > 0) {
         state.pending_side = 0;
         return 0;
@@ -367,7 +336,7 @@ void follow_tick(int ms)
             state.i2c_failed_at = now;
         }
         if (now - state.i2c_failed_at >= I2C_FAIL_MS) follow_stop();
-        else if (state.junction_active) drive_junction(now); /* 定时转向仍按时结束 */
+        else if (state.junction_side) drive_junction(now); /* 定时转向仍按时结束 */
         return;
     }
     state.i2c_failed = 0;
@@ -397,8 +366,8 @@ void follow_tick(int ms)
         }
     }
 
-    if ((count >= 6 || (!state.in_island && cross)) && !state.rev_side) {
-        /* 弱十字去抖期间不抢转，岛内宽黑也不能直接凑齐出口三个探头。 */
+    if (cross && !state.rev_side) {
+        /* 弱十字去抖期间不抢转，岛内遇到十字也不触发下岛。 */
         state.pending_side = 0;
         state.pd_valid = 0;
         motor_set(CROSS_PWM, CROSS_PWM);
@@ -406,24 +375,18 @@ void follow_tick(int ms)
     }
 
     if (ISLAND_ENABLE && !state.rev_side) {
-        if (state.in_island) {
-            if (island_exit(now, m)) {
-                start_junction(now, 0);
-                drive_junction(now);
-                return;
-            }
-        }
-        else if (!state.cross_lock && !state.need_clear
-                 && state.cross_total >= ISLAND_START_CROSSES
-                 && (int32_t)(state.exit_cool_until - now) <= 0
-                 && (int32_t)(state.rev_cool_until - now) <= 0) {
-            int side = island_entry(m);
-            if (side) {
-                state.island_side = side;
-                start_junction(now, 1);
-                drive_junction(now);
-                return;
-            }
+        int side = branch_side(m);
+        int ready = state.in_island
+                  ? now - state.island_since >= ISLAND_MIN_MS
+                  : !state.cross_lock && !state.need_clear
+                    && state.cross_total >= ISLAND_START_CROSSES
+                    && (int32_t)(state.exit_cool_until - now) <= 0
+                    && (int32_t)(state.rev_cool_until - now) <= 0;
+        if (side && ready) {
+            /* 入口朝支线转，出口反向转回主线。 */
+            start_junction(now, !state.in_island, state.in_island ? -side : side);
+            drive_junction(now);
+            return;
         }
     }
 

@@ -101,11 +101,11 @@ static void check_dark_only(void)
     assert(!follow_running() && !left && !right);
 }
 
-static void island(int side, int center)
+static void island(int side, int center, int exit_outer, int exit_center)
 {
     int outer = side < 0 ? 0x01 : 0x80;
-    int exit_outer = side < 0 ? 0x80 : 0x01;
-    int exit_rest = side < 0 ? 0x60 : 0x06;
+    int exit_rest = exit_outer == 0x01 ? 0x06 : 0x60;
+    int exit_side = exit_outer == 0x01 ? 1 : -1;
 
     frame(outer | center);
     assert(led1 && left == side * JUNCTION_PWM && right == -left);
@@ -114,6 +114,9 @@ static void island(int side, int center)
     frame(0);
     assert(left == AFTER_STRAIGHT_UP_PWM && right > 0);
     hold(0x18, AFTER_STRAIGHT_UP_MS);
+    frame(exit_outer | exit_center); /* 岛内不足两秒，不能提前下岛 */
+    assert(led1 && left > 0 && right > 0);
+    hold(0x18, 50);
     frame(side < 0 ? 0x02 : 0x40); /* X2/X7 单亮仍可差速纠偏 */
     assert(left > 0 && right > 0 && left != right);
     hold(outer, 50);
@@ -123,12 +126,18 @@ static void island(int side, int center)
     hold(0x18, ISLAND_MIN_MS);
     frame(0xff);
     assert(led1 && left > 0 && right > 0);
+    frame(0x99);                 /* 两端同亮不能选边 */
+    assert(led1 && left > 0 && right > 0);
+    frame(0xda);                 /* 弱十字不能下岛 */
+    assert(led1 && left > 0 && right > 0);
     frame(exit_outer);
     frame(exit_rest);
-    assert(!led1 && left > 0 && right > 0);
-    hold(0x18, ISLAND_DOWN_DELAY_MS);
-    assert(side < 0 ? (left < 0 && right > 0) : (right < 0 && left > 0));
-    hold(0x18, JUNCTION_MS);
+    assert(led1 && left > 0 && right > 0); /* 旧出口序列不能触发 */
+    frame(exit_outer | exit_center);
+    assert(!led1 && left == exit_side * JUNCTION_PWM && right == -left);
+    hold((exit_outer ^ 0x81) | exit_center, JUNCTION_OUT_MS - PERIOD_MS);
+    assert(left == exit_side * JUNCTION_PWM && right == -left);
+    frame(0x18);
     assert(left == AFTER_STRAIGHT_PWM && right > 0);
     hold(0x18, ISLAND_COOL_MS);
 }
@@ -159,12 +168,18 @@ int main(void)
     frame(0xda);                 /* X2 + X7，十字优先 */
     assert(!led1 && left > 0 && right > 0);
     hold(0x18, 60);
-    island(1, 0x18);
-    island(-1, 0x08);
+    island(1, 0x18, 0x01, 0x08);
+    island(-1, 0x08, 0x80, 0x10);
     for (int i = 1; i < CROSS_STOP_COUNT; ++i) crossing();
     assert(follow_running());
     crossing();
     assert(!follow_running() && follow_finished() && follow_lap_ms() > 0);
     assert(!left && !right);
+    /* 出口方向由本帧外沿决定，不能沿用入口方向。 */
+    start();
+    crossing();
+    crossing();
+    island(1, 0x18, 0x80, 0x18);
+    island(-1, 0x18, 0x01, 0x18);
     puts("follow_test: OK");
 }
