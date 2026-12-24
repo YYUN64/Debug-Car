@@ -408,8 +408,10 @@ void follow_tick(int ms)
 		}
 		else {
 			/* 起始：上一帧 X6~X8 都灭、中线至少一路亮；现在 X8 亮、X6 灭。 */
+			/* 起始要求 X8 亮、X6 灭：岛口是"两条线"（主线 + 支线，中间 X6 是白的），
+			 * 直角弯是一条宽黑带（X8 亮时 X6 往往也亮）。不区分就会在直角误上岛。 */
 			if (!state.seq_state && (prev & 0xE0U) == 0U && (prev & 0x1FU)
-			    && (m & 0x80U) != 0U) {
+			    && (m & 0xA0U) == 0x80U) {
 				state.seq_state = 1;
 				state.seq_t = now;
 			}
