@@ -331,6 +331,8 @@ void follow_tick(int ms)
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched) {
 			state.cross_latched = 1;
 			state.cross_total++;
+			/* 探针：LED2 在确认两个十字后常亮，之后不再熄灭。 */
+			led2_set(state.cross_total >= ISLAND_START_CROSSES);
 
 			/* 终点：只有两个岛都上过、识别/脚本都不在进行、且不在冷却期才计。 */
 			if (state.seq_state == 0 && !state.junction_active
@@ -598,7 +600,6 @@ void follow_tick(int ms)
                     && (int32_t)(state.exit_cool_until - now) <= 0
                     && state.seq_state == 5) {
                     state.in_island = 1;
-                    led2_set(1);          /* 探针：LED2 亮 = 正在岛上 */
                     state.wide_run = 0;
                     state.islands_up++;
                     state.dseq_state = 0;      /* 进岛那一下会扫过 X1~X3，别当成出岛 */
@@ -621,7 +622,6 @@ void follow_tick(int ms)
                 if ((now - state.island_since) >= ISLAND_MIN_MS
                     && state.dseq_state == 7) {
                     state.in_island = 0;
-                    led2_set(0);          /* 探针：下岛灭灯 */
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
                     state.need_clear = 1;      /* 必须先离开岛口 */
