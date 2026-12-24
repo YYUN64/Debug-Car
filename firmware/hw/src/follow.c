@@ -329,6 +329,9 @@ void follow_tick(int ms)
 			state.cross_total++;
 		}
 
+		/* 探针：LED2 亮 = 已确认两个十字，岛判据已启用。 */
+		led2_set(state.cross_total >= ISLAND_START_CROSSES);
+
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched
 		    && state.seq_state == 0 && !state.junction_active
 		    /* 方案 A：两个岛都上过才允许计终点十字（识别失败时宁可跑圈不结束，
@@ -599,7 +602,6 @@ void follow_tick(int ms)
                     && (int32_t)(state.exit_cool_until - now) <= 0
                     && state.seq_state == 5) {
                     state.in_island = 1;
-                    led2_set(1);          /* 探针：LED2 亮 = 上岛已触发 */
                     state.wide_run = 0;
                     state.islands_up++;
                     state.dseq_state = 0;      /* 进岛那一下会扫过 X1~X3，别当成出岛 */
@@ -622,7 +624,6 @@ void follow_tick(int ms)
                 if ((now - state.island_since) >= ISLAND_MIN_MS
                     && state.dseq_state == 7) {
                     state.in_island = 0;
-                    led2_set(0);          /* 探针：下岛触发，LED2 灭 */
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
                     state.need_clear = 1;      /* 必须先离开岛口 */
