@@ -12,6 +12,7 @@
 #   src/oled.c、gfx_*.c、font*.c   SSD1306 驱动与字库（模板）
 
 TOOLCHAIN ?= arm-none-eabi-
+HOSTCC  ?= cc
 CC      := $(TOOLCHAIN)gcc
 OBJCOPY := $(TOOLCHAIN)objcopy
 SIZE    := $(TOOLCHAIN)size
@@ -48,6 +49,10 @@ TUNE_NAME := tune_fw
 TUNE_TARGET := $(TUNE_NAME).elf
 
 all: $(TARGET) $(NAME).hex $(NAME).bin
+
+test-follow: | build
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Isrc -I../menu tests/follow_test.c -o build/follow_test
+	./build/follow_test
 
 build:
 	mkdir -p build
@@ -100,4 +105,4 @@ flash: $(NAME).bin
 clean:
 	rm -rf build $(NAME).elf $(NAME).hex $(NAME).bin
 
-.PHONY: all clean flash tune tune_flash
+.PHONY: all clean flash tune tune_flash test-follow

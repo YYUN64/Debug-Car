@@ -76,6 +76,24 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 > `stub.c` 给 `action.c` 里的 `printf` / `time` 补空实现，所以**不用改 `action.c`**。
 > 当前体积：Flash 8800 B / RAM 3004 B。
 
+## 六边形与直角调试
+
+在仓库根目录运行 `make -C firmware/hw test-follow`，用本机 C 编译器回放灰度数据，无需接车。
+下表中的掩码来自 `track_mask()`，最低位是 X1，压黑线为 1。
+
+| 场景 | 灰度示例 | 动作 |
+|---|---|---|
+| 确认两个十字并离开十字后 | X1 与 X4 或 X5 同亮，如 `0x19` | 左转上岛 |
+| 同上 | X8 与 X4 或 X5 同亮，如 `0x98` | 右转上岛 |
+| 普通直角或岛内顶点 | `0x1F → 0x01 → 0x04 → 0x00` | 先慢行，最后一帧才开始左轮反转。右转镜像 |
+| 断路或通信失败 | 未见外沿就全灭，或读取失败 | 不触发反转，连续通信失败 100 ms 停车 |
+
+上岛时外沿与中线之间要有白色间隔，连续宽黑按直角或十字处理。LED2 亮表示已确认两个十字，
+LED1 从上岛触发亮到识别出口。右岛出岛时从 X1 开始收齐 X1～X3，左岛从 X8 开始收齐 X8～X6。
+
+上岛角度用 `src/follow.c` 的 `JUNCTION_IN_MS` 调节。初值为 65 ms、两轮 PWM 为 ±360，
+目标约 30°。实车转过头就减 5 ms，转不足就加 5 ms。若到顶角 LED1 没亮，先检查十字计数和探头图案。
+
 ## 当前进度（2026-11-29）
 
 | 实验 | 状态 | 做了什么 |
@@ -106,7 +124,7 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 | `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新；巡线屏底部画 8 路传感器条 |
 | `src/motor.c` / `motor.h` | TB6612 方向脚（PB12~PB15）+ TIM1 PWM（PA8/PA11，1 kHz） |
 | `src/track.c` / `track.h` | 八路灰度（I2C 0x12，PB10/PB11 软 I2C）、掩码 `track_mask()` |
-| `src/follow.c` | 循迹：查表差速 + 滤波 D + 直角反转 + 顺序判据上/下岛 + 十字 |
+| `src/follow.c` | 循迹：查表差速 + 滤波 D + 全灭后直角反转 + 左右上/下岛 + 十字 |
 | `src/usart.c` / `usart.h` | 调试串口 USART1（PA9=TX / PA10=RX），115200；停车时每秒 `hb` |
 | `src/oled.c` / `oled.h` | 软件 I2C（PB11 / PB10）+ SSD1306 初始化、整屏按页刷新 |
 | `src/gfx.c` / `gfx.h` | 1 KB 显存 + 5x7 ASCII 文字（`gfx_text()` 等） |
