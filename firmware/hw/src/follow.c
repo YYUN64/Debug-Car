@@ -27,14 +27,14 @@ enum {
     BOOST_AFTER_MS = 1000,
     CENTER_GAP_MS = 70,
 
-    REV_PWM = 300,
+    REV_PWM = 360,
+    REV_DELAY_MS = 35,        /* 看到外沿后最多慢行多久；中线先灭则立即转 */
     DRAFT_PWM = 150,
     REV_EXIT_LEFT = 0x10,     /* 左转等 X5，右转等 X4 */
     REV_EXIT_RIGHT = 0x08,
     REV_MIN_EXIT_MS = 30,
     REV_MAX_MS = 500,
     REV_COOL_MS = 150,
-    LOST_SIDE_MS = 200,
     CORNER_CLEAR_FRAMES = 5,
 
     ISLAND_START_CROSSES = 2,
@@ -68,8 +68,8 @@ static struct {
     int previous_error, derivative, pd_valid;
     uint32_t center_since, center_lost_at;
     int center_ok;
-    int pending_side, rev_side, centered_run;
-    uint32_t last_side_at, rev_started, rev_cool_until;
+    int pending_side, rev_side, rev_exit_armed, centered_run;
+    uint32_t pending_since, rev_started, rev_cool_until;
 
     int cross_run, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
@@ -256,23 +256,25 @@ static int branch_side(unsigned m)
     return 0;
 }
 
-/* 岛上顶点与普通直角共用反转逻辑。先登记方向，只有有效的全灭帧能起转。 */
+/* 岛上顶点与普通直角共用反转逻辑。中线消失或等待到期即起转。 */
 static int drive_corner(uint32_t now, unsigned m, int count)
 {
     if (state.rev_side) {
         unsigned exit_bit = state.rev_side < 0 ? REV_EXIT_LEFT : REV_EXIT_RIGHT;
         uint32_t elapsed = now - state.rev_started;
 
-        /* 起转时八路已全灭，退出探头重新压线且线变窄才算转正。 */
+        /* 定时起转时可能仍压着退出探头，必须先灭过再亮才算转正。 */
+        if (!(m & exit_bit)) state.rev_exit_armed = 1;
         if (elapsed < REV_MAX_MS
-            && (elapsed < REV_MIN_EXIT_MS || !(m & exit_bit) || count > 3)) {
+            && (elapsed < REV_MIN_EXIT_MS || !state.rev_exit_armed
+                || !(m & exit_bit) || count > 3)) {
             pivot(state.rev_side, REV_PWM);
             return 1;
         }
         state.rev_side = 0;
         state.rev_cool_until = now + REV_COOL_MS;
         reset_boost();
-        return 0;
+        return 0;  /* 同一拍恢复正向循迹；仍丢线则两轮正转直行。 */
     }
 
     if (state.cross_lock || state.need_clear
@@ -286,18 +288,21 @@ static int drive_corner(uint32_t now, unsigned m, int count)
         state.pending_side = 0;
     }
     else if (m & OUTER) {
-        state.pending_side = (m & 0x01U) ? -1 : 1;
-        state.last_side_at = now;
+        int side = (m & 0x01U) ? -1 : 1;
+        if (state.pending_side != side) {
+            state.pending_side = side;
+            state.pending_since = now;  /* 同一侧持续亮不能反复刷新等待时间 */
+        }
     }
-    else if (state.pending_side && (now - state.last_side_at > LOST_SIDE_MS
-             || (m == CENTER && ++state.centered_run >= CORNER_CLEAR_FRAMES))) {
+    else if (state.pending_side && m == CENTER
+             && ++state.centered_run >= CORNER_CLEAR_FRAMES) {
         /* 允许过角时短暂扫过中线，但回正后不能在下一处断路触发旧转向。 */
         state.pending_side = 0;
     }
 
     if (!state.pending_side) return 0;
     state.pd_valid = 0;
-    if (m != 0U) {
+    if ((m & CENTER) && now - state.pending_since < REV_DELAY_MS) {
         motor_set(DRAFT_PWM, DRAFT_PWM);
         return 1;
     }
@@ -305,6 +310,7 @@ static int drive_corner(uint32_t now, unsigned m, int count)
     state.rev_side = state.pending_side;
     state.pending_side = 0;
     state.rev_started = now;
+    state.rev_exit_armed = !(m & (state.rev_side < 0 ? REV_EXIT_LEFT : REV_EXIT_RIGHT));
     pivot(state.rev_side, REV_PWM);
     return 1;
 }
@@ -324,7 +330,7 @@ void follow_tick(int ms)
 
     m = (unsigned)track_mask() & 0xFFU;
     if (!track_ok()) {
-        /* I2C 失败也会读到 0，不能当成直角所需的全灭帧。 */
+        /* I2C 失败也会读到 0，不能当成中线消失。 */
         state.pd_valid = 0;
         state.cross_run = 0;
         state.cross_clear = 0;

@@ -55,46 +55,60 @@ static void check_corner(int side)
     start();
     crossing();
     crossing();
-    hold(wide, 60);
+    /* 中线仍亮时从第一次看到外沿计时，持续亮也应在 35 ms 起转。 */
+    hold(wide, REV_DELAY_MS);
     assert(!led1 && left > 0 && right > 0);
-    hold(outer, 80);
+    frame(wide);
+    assert(left == side * REV_PWM && right == -left);
+    hold(exit_bit, REV_MIN_EXIT_MS + PERIOD_MS);
+    assert(left == side * REV_PWM && right == -left); /* 探头还没灭过 */
+    frame(inner);
+    frame(exit_bit);
     assert(left > 0 && right > 0);
-    hold(inner, 50);
-    assert(left > 0 && right > 0);
+
+    /* 不等八路全灭。中线消失当拍起转，即使外沿已移到 X3/X6。 */
+    start();
+    frame(wide);
     ok = 0;
-    frame(0);                    /* 读失败不算全灭 */
+    frame(0);
     assert(left > 0 && right > 0);
     ok = 1;
-    frame(0);
+    frame(inner);
     assert(left == side * REV_PWM && right == -left);
-    frame(exit_bit);
+    hold(exit_bit, REV_MIN_EXIT_MS - PERIOD_MS);
     assert(left == side * REV_PWM && right == -left);
-    hold(exit_bit, REV_MIN_EXIT_MS);
-    assert(left > 0 && right > 0);
+    frame(0x18);
+    assert(left == 460 && right == 460 + RIGHT_TRIM_STRAIGHT);
+
+    /* 外沿单亮直接反转；超时仍没找到线则正转直行。 */
+    start();
+    frame(outer);
+    assert(left == side * REV_PWM && right == -left);
+    hold(0, REV_MAX_MS);
+    assert(left == STRAIGHT_PWM && right == STRAIGHT_PWM);
+
+    /* 枚举所有满足退出条件的窄线，验证退出当拍两轮都是正转。 */
+    for (int m = 1; m <= 255; ++m) {
+        if (!(m & exit_bit) || __builtin_popcount((unsigned)m) > 3) continue;
+        start();
+        hold(outer, REV_MIN_EXIT_MS);
+        frame(m);
+        assert(left > 0 && right > 0);
+    }
 }
 
-static void check_dark_only(void)
+static void check_no_corner(void)
 {
-    /* 没过两个十字时，即使上一拍已经看到外沿，任何非零掩码都不能起转。 */
-    for (int m = 1; m <= 255; ++m) {
-        start();
-        frame(0x80);
-        frame(m);
-        assert(left >= 0 && right >= 0);
-    }
     start();
     frame(0);
     assert(left > 0 && right > 0);
-    frame(0x01);
-    hold(0x18, 50);
+    frame(0x19);
+    hold(0x18, 50);             /* 外沿只是毛刺，持续回正后取消等待 */
     frame(0);
     assert(left > 0 && right > 0);
-    frame(0x80);
-    hold(0x20, LOST_SIDE_MS + PERIOD_MS);
+    frame(0x98);
+    frame(0xff);
     frame(0);
-    assert(left > 0 && right > 0);
-    frame(0x01);
-    hold(0, REV_MAX_MS + PERIOD_MS);
     assert(left > 0 && right > 0);
     ok = 0;
     hold(0, I2C_FAIL_MS + PERIOD_MS);
@@ -119,10 +133,10 @@ static void island(int side, int center, int exit_outer, int exit_center)
     hold(0x18, 50);
     frame(side < 0 ? 0x02 : 0x40); /* X2/X7 单亮仍可差速纠偏 */
     assert(left > 0 && right > 0 && left != right);
-    hold(outer, 50);
-    assert(left > 0 && right > 0);
-    frame(0);
+    frame(outer);
     assert(left == side * REV_PWM && right == -left);
+    hold(0x18, REV_MIN_EXIT_MS);
+    assert(left > 0 && right > 0);
     hold(0x18, ISLAND_MIN_MS);
     frame(0xff);
     assert(led1 && left > 0 && right > 0);
@@ -132,7 +146,9 @@ static void island(int side, int center, int exit_outer, int exit_center)
     assert(led1 && left > 0 && right > 0);
     frame(exit_outer);
     frame(exit_rest);
-    assert(led1 && left > 0 && right > 0); /* 旧出口序列不能触发 */
+    assert(led1 && left == -exit_side * REV_PWM && right == -left);
+    hold(0x18, REV_MIN_EXIT_MS + REV_COOL_MS); /* 外沿单亮按普通弯处理 */
+    assert(led1 && left > 0 && right > 0);
     frame(exit_outer | exit_center);
     assert(!led1 && left == exit_side * JUNCTION_PWM && right == -left);
     hold((exit_outer ^ 0x81) | exit_center, JUNCTION_OUT_MS - PERIOD_MS);
@@ -144,7 +160,7 @@ static void island(int side, int center, int exit_outer, int exit_center)
 
 int main(void)
 {
-    check_dark_only();
+    check_no_corner();
     check_corner(-1);
     check_corner(1);
     start();
