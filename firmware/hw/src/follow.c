@@ -324,31 +324,28 @@ void follow_tick(int ms)
 		}
 		if (narrow && !cross) state.wide_latched = 0;
 
-		/* 每确认一个十字记一次：岛判据用它，别用宽线（宽线别处也有）。 */
+		/* 每确认一个十字记一次（只记一次！之前 cross_latched 被终点条件挡住，
+		 * 同一个十字每拍都会 cross_total++，两个十字就误判成"已过两个"）。 */
 		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched) {
+			state.cross_latched = 1;
 			state.cross_total++;
+
+			/* 终点：只有两个岛都上过、识别/脚本都不在进行、且不在冷却期才计。 */
+			if (state.seq_state == 0 && !state.junction_active
+			    && state.islands_up >= 2 && !state.need_clear
+			    && (int32_t)(state.exit_cool_until - now) <= 0) {
+				if (++state.crosses >= CROSS_STOP_COUNT) {
+					state.finished = 1;
+					state.lap_ms = now - state.started_at;
+					follow_stop();
+					beep(300);
+					return;
+				}
+			}
 		}
 
 		/* 探针：LED2 亮 = 已确认两个十字，岛判据已启用。 */
 		led2_set(state.cross_total >= ISLAND_START_CROSSES);
-
-		if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched
-		    && state.seq_state == 0 && !state.junction_active
-		    /* 方案 A：两个岛都上过才允许计终点十字（识别失败时宁可跑圈不结束，
-		     * 也不在岛口误停）。原来是 islands_up != 1。 */
-		    && state.islands_up >= 2 && !state.need_clear
-		    /* 出岛后 1.5s 内不认终点十字：出岛岔口本身就是 X2+X7 宽黑，
-		     * 会被当成最后一个十字直接判定跑完（车子在岛口停住）。 */
-		    && (int32_t)(state.exit_cool_until - now) <= 0) {
-			state.cross_latched = 1;
-			if (++state.crosses >= CROSS_STOP_COUNT) {
-				state.finished = 1;
-				state.lap_ms = now - state.started_at;
-				follow_stop();
-				beep(300);
-				return;
-			}
-		}
 
 		if (state.cross_latched && narrow && !cross) {
 			if (++state.cross_clear >= CROSS_CLEAR_FRAMES) {
@@ -411,7 +408,7 @@ void follow_tick(int ms)
 		else {
 			/* 起始：上一帧 X6~X8 都灭、中线至少一路亮；现在 X8 亮、X6 灭。 */
 			if (!state.seq_state && (prev & 0xE0U) == 0U && (prev & 0x1FU)
-			    && (m & 0xA0U) == 0x80U) {
+			    && (m & 0x80U) != 0U) {
 				state.seq_state = 1;
 				state.seq_t = now;
 			}
