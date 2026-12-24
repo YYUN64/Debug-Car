@@ -179,6 +179,8 @@ void follow_start(void)
 
 void follow_stop(void)
 {
+    led1_set(0);
+    led2_set(0);
     state.running = 0;
     state.pd_valid = 0;
     state.left = 0;
@@ -343,9 +345,6 @@ void follow_tick(int ms)
 				}
 			}
 		}
-
-		/* 探针：LED2 亮 = 已确认两个十字，岛判据已启用。 */
-		led2_set(state.cross_total >= ISLAND_START_CROSSES);
 
 		if (state.cross_latched && narrow && !cross) {
 			if (++state.cross_clear >= CROSS_CLEAR_FRAMES) {
@@ -599,6 +598,7 @@ void follow_tick(int ms)
                     && (int32_t)(state.exit_cool_until - now) <= 0
                     && state.seq_state == 5) {
                     state.in_island = 1;
+                    led2_set(1);          /* 探针：LED2 亮 = 正在岛上 */
                     state.wide_run = 0;
                     state.islands_up++;
                     state.dseq_state = 0;      /* 进岛那一下会扫过 X1~X3，别当成出岛 */
@@ -621,6 +621,7 @@ void follow_tick(int ms)
                 if ((now - state.island_since) >= ISLAND_MIN_MS
                     && state.dseq_state == 7) {
                     state.in_island = 0;
+                    led2_set(0);          /* 探针：下岛灭灯 */
                     state.island_since = 0;
                     state.exit_cool_until = now + ISLAND_COOL_MS;
                     state.need_clear = 1;      /* 必须先离开岛口 */
