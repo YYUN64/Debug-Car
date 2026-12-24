@@ -53,7 +53,8 @@ enum {
 
     CROSS_ENTER_FRAMES = 3,
     CROSS_CLEAR_FRAMES = 10,
-    CROSS_STOP_COUNT = 5,
+    FINISH_ISLANDS = 2,
+    CROSS_STOP_COUNT = 3,
     CENTER = 0x18,             /* X4 | X5 */
     OUTER = 0x81               /* X1 | X8 */
 };
@@ -74,7 +75,7 @@ static struct {
     int cross_run, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
 
-    int islands_up, in_island;
+    int islands_completed, in_island;
     uint32_t island_since, exit_cool_until;
     int need_clear;
     uint32_t clear_since;
@@ -143,7 +144,6 @@ static void start_junction(uint32_t now, int entering, int side)
     state.pd_valid = 0;
     reset_boost();
     if (entering) {
-        state.islands_up++;
         state.island_since = now;
     }
     else {
@@ -163,6 +163,8 @@ static int drive_junction(uint32_t now)
     if (!state.junction_side) return 0;
     if ((int32_t)(state.straight_until - now) <= 0) {
         state.junction_side = 0;
+        /* 下岛转弯和强制直行全部结束，才算完整走完一个岛。 */
+        if (!state.in_island) state.islands_completed++;
         return 0;
     }
 
@@ -206,9 +208,8 @@ static void update_cross(uint32_t now, int cross, int count)
         state.cross_latched = 1;
         state.cross_total++;
         led2_set(state.cross_total >= ISLAND_START_CROSSES);
-        /* 两个岛都走完后才计终点十字。 */
-        if (state.islands_up >= 2 && !state.need_clear
-            && (int32_t)(state.exit_cool_until - now) <= 0
+        /* 第二次下岛后立即开始计数，避免出岛冷却吞掉第一个十字。 */
+        if (state.islands_completed >= FINISH_ISLANDS
             && ++state.crosses >= CROSS_STOP_COUNT) {
             state.finished = 1;
             state.lap_ms = now - state.started_at;
@@ -380,7 +381,7 @@ void follow_tick(int ms)
         return;
     }
 
-    if (ISLAND_ENABLE && !state.rev_side) {
+    if (ISLAND_ENABLE && state.islands_completed < FINISH_ISLANDS && !state.rev_side) {
         int side = branch_side(m);
         int ready = state.in_island
                   ? now - state.island_since >= ISLAND_MIN_MS

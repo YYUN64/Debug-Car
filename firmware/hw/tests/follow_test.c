@@ -155,7 +155,9 @@ static void island(int side, int center, int exit_outer, int exit_center)
     assert(left == exit_side * JUNCTION_PWM && right == -left);
     frame(0x18);
     assert(left == AFTER_STRAIGHT_PWM && right > 0);
-    hold(0x18, ISLAND_COOL_MS);
+    hold(0xff, 30);              /* 下岛强制直行期间不计终点十字 */
+    assert(left == AFTER_STRAIGHT_PWM && right > 0);
+    hold(0x18, AFTER_STRAIGHT_MS - 30);
 }
 
 int main(void)
@@ -185,10 +187,22 @@ int main(void)
     assert(!led1 && left > 0 && right > 0);
     hold(0x18, 60);
     island(1, 0x18, 0x01, 0x08);
+    hold(0x18, ISLAND_COOL_MS);
+    crossing();                  /* 两岛之间的十字不能计入终点 */
     island(-1, 0x08, 0x80, 0x10);
-    for (int i = 1; i < CROSS_STOP_COUNT; ++i) crossing();
-    assert(follow_running());
-    crossing();
+    crossing();                  /* 刚结束强制直行，仍在出岛冷却期 */
+    assert(follow_running() && state.crosses == 1);
+    hold(0x18, ISLAND_COOL_MS);
+    frame(0x98);                 /* 不再识别第三个岛 */
+    assert(!led1);
+    hold(0x18, 60);
+    hold(0xff, 150);             /* 持续压在同一十字上只记一次 */
+    assert(follow_running() && state.crosses == 2);
+    hold(0x18, 60);
+    frame(0xff);
+    frame(0xff);
+    assert(follow_running() && left > 0 && right > 0);
+    frame(0xff);                 /* 第三个十字确认当拍必须停车 */
     assert(!follow_running() && follow_finished() && follow_lap_ms() > 0);
     assert(!left && !right);
     /* 出口方向由本帧外沿决定，不能沿用入口方向。 */
@@ -196,6 +210,7 @@ int main(void)
     crossing();
     crossing();
     island(1, 0x18, 0x80, 0x18);
+    hold(0x18, ISLAND_COOL_MS);
     island(-1, 0x18, 0x01, 0x18);
     puts("follow_test: OK");
 }
