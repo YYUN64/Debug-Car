@@ -17,7 +17,7 @@
 enum {
     PERIOD_MS = 5,
     I2C_FAIL_MS = 100,
-    STRAIGHT_PWM = 320,
+    STRAIGHT_PWM = 360,
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
