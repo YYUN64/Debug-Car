@@ -85,7 +85,7 @@ static void check_corner(int side)
     frame(outer);
     assert(left == side * REV_PWM && right == -left);
     hold(0, REV_MAX_MS);
-    assert(left == STRAIGHT_PWM && right == STRAIGHT_PWM);
+    assert(left == STRAIGHT_PWM && right == STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
 
     /* 枚举所有满足退出条件的窄线，验证退出当拍两轮都是正转。 */
     for (int m = 1; m <= 255; ++m) {
@@ -101,7 +101,7 @@ static void check_no_corner(void)
 {
     start();
     frame(0);
-    assert(left > 0 && right > 0);
+    assert(left == STRAIGHT_PWM && right == STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
     frame(0x19);
     hold(0x18, 50);             /* 外沿只是毛刺，持续回正后取消等待 */
     frame(0);
@@ -128,8 +128,16 @@ static void island(int side, int center, int exit_outer, int exit_center)
     frame(0);
     assert(left == AFTER_STRAIGHT_UP_PWM && right > 0);
     hold(0x18, AFTER_STRAIGHT_UP_MS);
-    frame(exit_outer | exit_center); /* 岛内不足两秒，不能提前下岛 */
+    /* 强制直行结束后扫过反侧主线，不能转回去，也不能提前下岛。 */
+    int opposite = outer ^ 0x81;
+    frame(opposite | 0x18);
+    assert(led1 && right == left + RIGHT_TRIM_STRAIGHT);
+    frame(opposite);
+    assert(led1 && left == STRAIGHT_PWM && right == STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
+    hold(opposite | 0x18, REV_DELAY_MS + PERIOD_MS);
     assert(led1 && left > 0 && right > 0);
+    frame(0);
+    assert(led1 && left == STRAIGHT_PWM && right == STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
     hold(0x18, 50);
     frame(side < 0 ? 0x02 : 0x40); /* X2/X7 单亮仍可差速纠偏 */
     assert(left > 0 && right > 0 && left != right);
@@ -146,8 +154,10 @@ static void island(int side, int center, int exit_outer, int exit_center)
     assert(led1 && left > 0 && right > 0);
     frame(exit_outer);
     frame(exit_rest);
-    assert(led1 && left == -exit_side * REV_PWM && right == -left);
-    hold(0x18, REV_MIN_EXIT_MS + REV_COOL_MS); /* 外沿单亮按普通弯处理 */
+    assert(led1);
+    if (exit_outer == outer) assert(left == side * REV_PWM && right == -left);
+    else assert(left > 0 && right > 0);
+    hold(0x18, REV_MIN_EXIT_MS + REV_COOL_MS);
     assert(led1 && left > 0 && right > 0);
     frame(exit_outer | exit_center);
     assert(!led1 && left == exit_side * JUNCTION_PWM && right == -left);
@@ -213,4 +223,5 @@ int main(void)
     hold(0x18, ISLAND_COOL_MS);
     island(-1, 0x18, 0x01, 0x18);
     puts("follow_test: OK");
+    return 0;
 }

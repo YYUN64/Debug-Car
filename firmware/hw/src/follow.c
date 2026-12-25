@@ -21,7 +21,7 @@ enum {
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
-    RIGHT_TRIM_STRAIGHT = 18, /* 右轮机械补偿，只用于直行 */
+    RIGHT_TRIM_STRAIGHT = 50, /* 右轮机械补偿，只用于直行 */
     BOOST_TRIM_EXTRA = 18,
     BOOST_DELTA = 80,
     BOOST_AFTER_MS = 1000,
@@ -75,7 +75,7 @@ static struct {
     int cross_run, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
 
-    int islands_completed, in_island;
+    int islands_completed, island_side;  /* 0 主线，-1 左岛，+1 右岛 */
     uint32_t island_since, exit_cool_until;
     int need_clear;
     uint32_t clear_since;
@@ -136,7 +136,7 @@ int follow_lap_ms(void) { return (int)state.lap_ms; }
 
 static void start_junction(uint32_t now, int entering, int side)
 {
-    state.in_island = entering;
+    state.island_side = entering ? side : 0;
     state.junction_side = side;
     state.cross_latched = 0;
     state.cross_clear = 0;
@@ -164,7 +164,7 @@ static int drive_junction(uint32_t now)
     if ((int32_t)(state.straight_until - now) <= 0) {
         state.junction_side = 0;
         /* 下岛转弯和强制直行全部结束，才算完整走完一个岛。 */
-        if (!state.in_island) state.islands_completed++;
+        if (!state.island_side) state.islands_completed++;
         return 0;
     }
 
@@ -172,7 +172,7 @@ static int drive_junction(uint32_t now)
         pivot(state.junction_side, JUNCTION_PWM);
     }
     else {
-        int sp = state.in_island ? AFTER_STRAIGHT_UP_PWM : AFTER_STRAIGHT_PWM;
+        int sp = state.island_side ? AFTER_STRAIGHT_UP_PWM : AFTER_STRAIGHT_PWM;
         motor_set(sp, sp + RIGHT_TRIM_STRAIGHT);
     }
     return 1;
@@ -357,7 +357,7 @@ void follow_tick(int ms)
     }
 
     cross = count >= 6 || (m & 0x42U) == 0x42U;
-    if (!state.in_island) {
+    if (!state.island_side) {
         update_cross(now, cross, count);
         if (!state.running) return;
     }
@@ -383,7 +383,7 @@ void follow_tick(int ms)
 
     if (ISLAND_ENABLE && state.islands_completed < FINISH_ISLANDS && !state.rev_side) {
         int side = branch_side(m);
-        int ready = state.in_island
+        int ready = state.island_side
                   ? now - state.island_since >= ISLAND_MIN_MS
                   : !state.cross_lock && !state.need_clear
                     && state.cross_total >= ISLAND_START_CROSSES
@@ -391,17 +391,28 @@ void follow_tick(int ms)
                     && (int32_t)(state.rev_cool_until - now) <= 0;
         if (side && ready) {
             /* 入口朝支线转，出口反向转回主线。 */
-            start_junction(now, !state.in_island, state.in_island ? -side : side);
+            start_junction(now, !state.island_side, state.island_side ? -side : side);
             drive_junction(now);
             return;
         }
     }
 
+    /* 六边形各顶点沿入岛方向转。下岛已用原始读数判完，反侧外沿扫到
+     * 主线时不反向起转，也不让它拉偏位置重心。X2~X7 仍正常纠偏。 */
+    if (state.island_side && !state.rev_side) {
+        unsigned opposite = state.island_side > 0 ? 0x01U : 0x80U;
+        if ((m & OUTER) == opposite) {
+            state.pending_side = 0;
+            m &= ~opposite;
+            sum -= opposite == 0x01U ? -70 : 70;
+            --count;
+        }
+    }
     if (drive_corner(now, m, count)) return;
 
     if (count == 0) {
         state.pd_valid = 0;
-        motor_set(STRAIGHT_PWM, STRAIGHT_PWM);
+        motor_set(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
         return;
     }
 
