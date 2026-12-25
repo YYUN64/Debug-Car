@@ -110,7 +110,7 @@ static void check_corner(int side)
     hold(exit_bit, REV_MIN_EXIT_MS - PERIOD_MS);
     assert(left == side * REV_PWM && right == -left);
     frame(0x18);
-    assert(left == 460 && right == 460 + RIGHT_TRIM_STRAIGHT);
+    assert(left == STRAIGHT_PWM + 180 && right == left + RIGHT_TRIM_STRAIGHT);
 
     /* 外沿单亮直接反转；超时仍没找到线则正转直行。 */
     start();
