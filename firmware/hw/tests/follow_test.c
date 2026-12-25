@@ -158,8 +158,10 @@ static void island(int side, int center, int exit_outer, int exit_center)
     hold(exit_outer | center, JUNCTION_IN_MS - PERIOD_MS);
     assert(left == side * JUNCTION_PWM && right == -left);
     frame(0);
-    assert(left == AFTER_STRAIGHT_UP_PWM && right > 0);
-    hold(0x18, AFTER_STRAIGHT_UP_MS);
+    assert(left == AFTER_STRAIGHT_UP_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+    hold(0x18, AFTER_STRAIGHT_UP_MS - PERIOD_MS);
+    assert(left == AFTER_STRAIGHT_UP_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+    frame(0x18);
     /* 强制直行结束后扫过反侧主线，不能转回去，也不能提前下岛。 */
     int opposite = outer ^ 0x81;
     frame(opposite | 0x18);

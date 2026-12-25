@@ -21,7 +21,7 @@ enum {
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
-    RIGHT_TRIM_STRAIGHT = 50, /* 右轮机械补偿，只用于直行 */
+    RIGHT_TRIM_STRAIGHT = 30, /* 右轮机械补偿，只用于直行 */
     BOOST_TRIM_EXTRA = 18,
     BOOST_DELTA = 80,
     BOOST_AFTER_MS = 1000,
@@ -42,9 +42,9 @@ enum {
      * 先按 200/3 取整到 5ms 周期，实际 30° 需根据地面和电量标定。 */
     JUNCTION_PWM = 360,
     JUNCTION_IN_MS = 65,
-    JUNCTION_OUT_MS = 65,      /* 下岛角度可独立标定 */
+    JUNCTION_OUT_MS = 130,     /* 下岛反转时间加倍，目标约 60° */
     AFTER_STRAIGHT_UP_MS = 350,
-    AFTER_STRAIGHT_UP_PWM = 360,
+    AFTER_STRAIGHT_UP_PWM = 420,
     AFTER_STRAIGHT_MS = 600,
     AFTER_STRAIGHT_PWM = 540,
     ISLAND_MIN_MS = 2000,
