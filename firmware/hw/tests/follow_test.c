@@ -374,6 +374,7 @@ static void check_corner_recovery(int side)
 
     start();
     state.island_side = side;
+    state.island_since = clock_ms; /* 尚未到下岛时间，岛内顶点仍直接起转 */
     frame(edge);
     hold(CENTER, REV_MIN_EXIT_MS);
     check_counter(side, single);
@@ -453,6 +454,81 @@ static void check_no_corner(void)
     assert(!follow_running() && !left && !right);
 }
 
+/* 逐拍改变最外沿与中线同亮的时间差，覆盖两侧入口和两种出口方向。 */
+static void check_junction_probe(int side)
+{
+    int edge = side < 0 ? 0x01 : 0x80;
+    int near = side < 0 ? 0x02 : 0x40;
+    int center = side < 0 ? 0x08 : 0x10;
+    for (int mode = 0; mode < 3; ++mode) {
+        for (int gap = 0; gap < JUNCTION_PROBE_MS + REV_MIN_EXIT_MS; gap += PERIOD_MS) {
+            start();
+            crossing();
+            crossing();
+            if (mode) {
+                frame((mode == 1 ? edge : edge ^ OUTER) | CENTER);
+                hold(CENTER, ISLAND_MIN_MS);
+                assert(led1 && !state.junction_side);
+            }
+            int base = left, trimmed = right;
+            hold(near | CENTER, 15);  /* 与中线有白色间隔的支线不能先拉偏车头 */
+            assert(left == base && right == trimmed);
+            for (int t = 0; t < gap; t += PERIOD_MS) {
+                frame(edge);
+                if (t < JUNCTION_PROBE_MS || mode == 2)
+                    assert(left > 0 && right > 0 && !state.rev_side);
+                else assert(state.rev_side == side);
+            }
+            frame(edge | center);    /* 仅一帧有效分支也不能漏掉 */
+            int turn = mode ? -side : side;
+            assert(led1 == !mode && state.junction_side == turn);
+            assert(!state.rev_side && !state.pending_side && !state.counter_side);
+            assert(left == turn * JUNCTION_PWM && right == -left);
+            int credit = !mode && gap > JUNCTION_PROBE_MS ? gap - JUNCTION_PROBE_MS : 0;
+            int duration = mode ? JUNCTION_OUT_MS : JUNCTION_IN_MS;
+            hold(CENTER, duration - credit - PERIOD_MS);
+            assert(left == turn * JUNCTION_PWM && right == -left);
+            frame(CENTER);
+            assert(left == (mode ? AFTER_STRAIGHT_PWM : AFTER_STRAIGHT_UP_PWM));
+            assert(right == left + RIGHT_TRIM_STRAIGHT);
+        }
+    }
+
+    start();
+    crossing();
+    crossing();
+    frame(edge);
+    hold(center, REV_DELAY_MS + PERIOD_MS);
+    assert(!led1 && !state.rev_side && !state.pending_side);  /* 两帧不能拼成岛口 */
+    frame(edge);
+    frame(side < 0 ? 0x0f : 0xf0);
+    frame(edge);
+    assert(!led1 && state.rev_side == side);                /* 宽直角不等岛口 */
+    frame(edge | CENTER);
+    assert(!led1 && state.rev_side == side);
+
+    start();
+    crossing();
+    crossing();
+    hold(edge, JUNCTION_PROBE_MS + PERIOD_MS);
+    frame(edge | 0x42 | CENTER);  /* 两侧都有信号，不能在反转中误判为岛口 */
+    assert(!led1 && state.rev_side == side);
+    hold(edge, REV_MIN_EXIT_MS);
+    frame(edge | CENTER);        /* 已超过接管窗口，仍由普通直角负责回线 */
+    assert(!led1 && !state.junction_side);
+
+    start();
+    crossing();
+    crossing();
+    frame(edge | CENTER);
+    hold(CENTER, ISLAND_MIN_MS - 15);
+    frame(edge);
+    frame(edge | center);
+    assert(led1 && !state.rev_side);
+    frame(edge | center);
+    assert(!led1 && state.junction_side == -side);   /* 恰好满两秒才准下岛 */
+}
+
 static void island(int side, int center, int exit_outer, int exit_center)
 {
     int outer = side < 0 ? 0x01 : 0x80;
@@ -495,8 +571,11 @@ static void island(int side, int center, int exit_outer, int exit_center)
     frame(exit_outer);
     frame(exit_rest);
     assert(led1);
-    if (exit_outer == outer) assert(left == side * REV_PWM && right == -left);
-    else assert(left > 0 && right > 0);
+    assert(left > 0 && right > 0); /* 已可下岛，先等中线与外沿同时压黑 */
+    if (exit_outer == outer) {
+        hold(exit_rest, JUNCTION_PROBE_MS - PERIOD_MS);
+        assert(left == side * REV_PWM && right == -left);
+    }
     hold(0x18, REV_MIN_EXIT_MS + REV_COOL_MS);
     assert(led1 && left > 0 && right > 0);
     frame(exit_outer | exit_center);
@@ -547,8 +626,10 @@ static void check_first_arc(void)
     assert(state.arc_phase == ARC_OFF && left == CENTER_PWM);
     hold(0x18, BOOST_AFTER_MS + 2 * PERIOD_MS);
     assert(left == CENTER_PWM + BOOST_DELTA);
-    hold(0x80, EDGE_PROBE_MS + PERIOD_MS);
-    assert(left == REV_PWM && right == -REV_PWM);  /* 后续普通弯恢复原逻辑 */
+    hold(0x80, JUNCTION_PROBE_MS);
+    assert(left > 0 && right > 0);  /* 第二岛入口已经开放 */
+    frame(0x80);
+    assert(left == REV_PWM && right == -REV_PWM);
 }
 
 static void check_arc_interrupt(void)
@@ -580,6 +661,8 @@ static void check_arc_interrupt(void)
 
 int main(void)
 {
+    check_junction_probe(-1);
+    check_junction_probe(1);
     check_first_arc();
     check_arc_interrupt();
     check_straight(0);

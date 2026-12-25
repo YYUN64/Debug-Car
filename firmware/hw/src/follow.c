@@ -53,6 +53,7 @@ enum {
     CORNER_CLEAR_FRAMES = 5,
 
     ISLAND_START_CROSSES = 2,
+    JUNCTION_PROBE_MS = 25,   /* 岛口外沿先亮，先直行等同帧分支信号 */
     /* 原车 +520/-200 持续 200ms 约 90°。保持两轮 PWM 差为 720，
      * 先按 200/3 取整到 5ms 周期，实际 30° 需根据地面和电量标定。 */
     JUNCTION_PWM = 360,
@@ -91,6 +92,7 @@ enum {
 };
 
 enum { ARC_OFF, ARC_WAIT, ARC_APPROACH, ARC_FOLLOW };
+enum { PROBE_NONE, PROBE_CROSS, PROBE_JUNCTION };
 
 static struct {
     int running, finished;
@@ -179,8 +181,22 @@ int follow_running(void) { return state.running; }
 int follow_finished(void) { return state.finished; }
 int follow_lap_ms(void) { return (int)state.lap_ms; }
 
+static int junction_ready(uint32_t now)
+{
+    if (!ISLAND_ENABLE || state.islands_completed >= FINISH_ISLANDS) return 0;
+    if (state.island_side) return now - state.island_since >= ISLAND_MIN_MS;
+    return !state.cross_lock && !state.need_clear
+        && state.cross_total >= ISLAND_START_CROSSES
+        && (int32_t)(state.exit_cool_until - now) <= 0
+        && (int32_t)(state.rev_cool_until - now) <= 0;
+}
+
 static void start_junction(uint32_t now, int entering, int side)
 {
+    /* 外沿试探刚转为普通反转时，岛口仍可接管。同向已转的时间只算一次。 */
+    uint32_t started = state.rev_side == side ? state.rev_started : now;
+    state.rev_side = 0;
+    state.edge_probe = PROBE_NONE;
     state.arc_phase = ARC_OFF;
     state.recovering = 0;
     state.island_side = entering ? side : 0;
@@ -199,7 +215,7 @@ static void start_junction(uint32_t now, int entering, int side)
         state.need_clear = 1;
         state.clear_since = 0;
     }
-    state.junction_until = now + (entering ? JUNCTION_IN_MS : JUNCTION_OUT_MS);
+    state.junction_until = started + (entering ? JUNCTION_IN_MS : JUNCTION_OUT_MS);
     state.straight_until = state.junction_until
                          + (entering ? AFTER_STRAIGHT_UP_MS : AFTER_STRAIGHT_MS);
     led1_set(entering);
@@ -530,7 +546,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
             return 1;
         }
         state.pending_side = state.lost_side;
-        state.edge_probe = 0;
+        state.edge_probe = PROBE_NONE;
         state.lost_side = 0;
     }
     else if (!(m & ~0x06U) && state.island_side <= 0) state.line_side = -1;
@@ -542,11 +558,24 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
     }
     else if (m & OUTER) {
         int side = (m & 0x01U) ? -1 : 1;
-        if (state.pending_side != side) {
+        if (state.pending_side != side
+            || (state.edge_probe == PROBE_JUNCTION && solid_corner(m))) {
             state.pending_side = side;
-            state.edge_probe = !state.island_side && !(m & CENTER);
+            state.edge_probe = PROBE_NONE;
+            if (!(m & CENTER)) {
+                /* 最后 25ms 可以先等出口，但仍须满 2s 才能真正下岛。 */
+                if (junction_ready(now) || (state.island_side
+                    && now - state.island_since >= ISLAND_MIN_MS - JUNCTION_PROBE_MS)) {
+                    state.edge_probe = PROBE_JUNCTION;
+                }
+                else if (!state.island_side) state.edge_probe = PROBE_CROSS;
+            }
             state.pending_since = now;  /* 同一侧持续亮不能反复刷新等待时间 */
         }
+    }
+    else if (state.edge_probe == PROBE_JUNCTION && (m & CENTER)) {
+        /* 单独扫过外沿又回到中线，不能靠上一帧外沿猜岛口或补转。 */
+        state.pending_side = 0;
     }
     else if (state.pending_side && m == CENTER
              && (state.edge_probe || ++state.centered_run >= CORNER_CLEAR_FRAMES)) {
@@ -556,9 +585,11 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
 
     if (!state.pending_side) return 0;
     reset_correction();
-    if ((state.edge_probe && now - state.pending_since < EDGE_PROBE_MS)
+    uint32_t probe_ms = state.edge_probe == PROBE_JUNCTION ? JUNCTION_PROBE_MS : EDGE_PROBE_MS;
+    if ((state.edge_probe && now - state.pending_since < probe_ms)
         || ((m & CENTER) && now - state.pending_since < REV_DELAY_MS)) {
-        motor_set(DRAFT_PWM, DRAFT_PWM);
+        int trim = state.edge_probe == PROBE_JUNCTION ? RIGHT_TRIM_STRAIGHT : 0;
+        motor_set(DRAFT_PWM, DRAFT_PWM + trim);
         return 1;
     }
 
@@ -661,19 +692,30 @@ void follow_tick(int ms)
 
     if (drive_first_arc(now, m, count, sum)) return;
 
-    if (ISLAND_ENABLE && state.islands_completed < FINISH_ISLANDS && !state.rev_side) {
+    /* 只允许从岛口试探启动的反转在最初 30ms 内让位。宽黑直角、丢线找线
+     * 和已经转到回线阶段的顶点不能把扫过的支线当成新岛口。 */
+    if (!cross && junction_ready(now) && (!state.rev_side
+        || (state.edge_probe == PROBE_JUNCTION && now - state.rev_started < REV_MIN_EXIT_MS))) {
         int side = branch_side(m);
-        int ready = state.island_side
-                  ? now - state.island_since >= ISLAND_MIN_MS
-                  : !state.cross_lock && !state.need_clear
-                    && state.cross_total >= ISLAND_START_CROSSES
-                    && (int32_t)(state.exit_cool_until - now) <= 0
-                    && (int32_t)(state.rev_cool_until - now) <= 0;
-        if (side && ready) {
+        if (side) {
             /* 入口朝支线转，出口反向转回主线。 */
             start_junction(now, !state.island_side, state.island_side ? -side : side);
             drive_junction(now);
             return;
+        }
+        /* 岛口支线先扫过 X2/X7 时，若与中线隔着白灯，只跟随中线。
+         * 连续压线的折线仍按原重心纠偏。 */
+        if (!state.rev_side && (m & CENTER) && !(m & OUTER)) {
+            if ((m & 0x06U) == 0x02U) {
+                m &= ~0x02U;
+                sum += 50;
+                --count;
+            }
+            if ((m & 0x60U) == 0x40U) {
+                m &= ~0x40U;
+                sum -= 50;
+                --count;
+            }
         }
     }
 
