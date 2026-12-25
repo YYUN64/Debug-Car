@@ -73,8 +73,65 @@ static void check_corner_after_cross(int side)
     assert(state.cross_total == 2 && state.cross_lock);
     hold(0x18, 10);
     frame(half);
+    hold(0, LOST_REV_MS + PERIOD_MS);
+    assert(left == side * REV_PWM && right == -left);
+}
+
+static void check_lost_turn(int side)
+{
+    int wide = side < 0 ? 0x1f : 0xf8;
+    int inner = side < 0 ? 0x04 : 0x20;
+    start();
+    hold(wide, REV_DELAY_MS);  /* 原 35ms 等待到期也不能跳过全灭确认 */
+    frame(0);
+    assert(left > 0 && right > 0);
+    frame(0);
+    assert(left > 0 && right > 0);
     frame(0);
     assert(left == side * REV_PWM && right == -left);
+
+    start();
+    frame(inner);             /* 高速扫过 X3/X6，没采到最外沿 */
+    hold(0, 10);
+    assert(left > 0 && right > 0);
+    frame(0);
+    assert(left == side * REV_PWM && right == -left);
+
+    start();
+    frame(wide);
+    hold(0, 10);
+    frame(0x18);              /* 见线时取消，不能把转向带到下一处断路 */
+    hold(0, 30);
+    assert(left == STRAIGHT_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+
+    start();
+    frame(inner);
+    frame(0);
+    ok = 0;
+    frame(0);
+    ok = 1;
+    hold(0, 20);
+    assert(left > 0 && right > 0);
+}
+
+static void check_successive_corners(int side)
+{
+    start();
+    frame(side < 0 ? 0x01 : 0x80);
+    assert(left == side * REV_PWM && right == -left);
+    hold(0x18, REV_MIN_EXIT_MS);
+    frame(side < 0 ? 0x01 : 0x80); /* 刚出弯的残留信号不能重复起转 */
+    assert(left > 0 && right > 0);
+    for (int i = 0; i < 3; ++i) {
+        if (i == 1) side = -side;
+        hold(0x18, i == 0 ? 25 : 10);
+        if (i != 0) frame(side < 0 ? 0x1f : 0xf8);
+        if (i == 2) hold(0, 15);
+        else frame(side < 0 ? 0x01 : 0x80);
+        assert(left == side * REV_PWM && right == -left);
+        hold(0x18, REV_MIN_EXIT_MS);
+        assert(left > 0 && right > 0);
+    }
 }
 
 static void check_corner(int side)
@@ -207,6 +264,10 @@ static void island(int side, int center, int exit_outer, int exit_center)
 int main(void)
 {
     check_no_corner();
+    check_lost_turn(-1);
+    check_lost_turn(1);
+    check_successive_corners(-1);
+    check_successive_corners(1);
     check_corner_after_cross(-1);
     check_corner_after_cross(1);
     check_corner(-1);

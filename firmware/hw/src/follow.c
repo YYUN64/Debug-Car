@@ -28,13 +28,15 @@ enum {
     CENTER_GAP_MS = 70,
 
     REV_PWM = 360,
-    REV_DELAY_MS = 35,        /* 看到外沿后最多慢行多久；中线先灭则立即转 */
+    REV_DELAY_MS = 35,        /* 外沿和中线同时压黑时的等待上限 */
+    LOST_REV_MS = 10,         /* 八路连续全灭才按最近方向反转 */
     DRAFT_PWM = 150,
     REV_EXIT_LEFT = 0x10,     /* 左转等 X5，右转等 X4 */
     REV_EXIT_RIGHT = 0x08,
     REV_MIN_EXIT_MS = 30,
     REV_MAX_MS = 500,
-    REV_COOL_MS = 150,
+    REV_COOL_MS = 150,        /* 出弯未稳定回中时的保护时间 */
+    REV_REARM_FRAMES = 5,     /* 连续回中约 25ms，提前允许下一个直角 */
     CORNER_CLEAR_FRAMES = 5,
 
     ISLAND_START_CROSSES = 2,
@@ -52,7 +54,7 @@ enum {
     ISLAND_CLEAR_MS = 350,
 
     CROSS_ENTER_FRAMES = 3,
-    CROSS_CORNER_FRAMES = 2,    /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
+    CLOSE_CORNER_FRAMES = 2,   /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
     CROSS_UNLOCK_FRAMES = 5,    /* 其它图案仍需 25ms 窄线 */
     CROSS_CLEAR_FRAMES = 10,
     FINISH_ISLANDS = 2,
@@ -73,6 +75,8 @@ static struct {
     int center_ok;
     int pending_side, rev_side, rev_exit_armed, centered_run;
     uint32_t pending_since, rev_started, rev_cool_until;
+    int rearm_run, line_side, lost_side;
+    uint32_t lost_since;
 
     int cross_run, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
@@ -143,6 +147,7 @@ static void start_junction(uint32_t now, int entering, int side)
     state.cross_latched = 0;
     state.cross_clear = 0;
     state.pending_side = 0;
+    state.lost_side = state.line_side = 0;
     state.pd_valid = 0;
     reset_boost();
     if (entering) {
@@ -180,6 +185,12 @@ static int drive_junction(uint32_t now)
     return 1;
 }
 
+static int solid_corner(unsigned m)
+{
+    return ((m & 0x0FU) == 0x0FU && !(m & 0x80U))
+        || ((m & 0xF0U) == 0xF0U && !(m & 0x01U));
+}
+
 /* 十字优先。宽黑立即锁定，X2+X7 连续三帧才锁定和计数。 */
 static void update_cross(uint32_t now, unsigned m, int cross, int count)
 {
@@ -198,15 +209,14 @@ static void update_cross(uint32_t now, unsigned m, int cross, int count)
         state.pending_side = 0;
         if (state.rev_side) {
             state.rev_side = 0;
+            state.rearm_run = 0;
             state.rev_cool_until = now + REV_COOL_MS;
         }
     }
     else if (state.cross_lock) {
         /* 十字后很近的直角会打断窄线计时。只对单侧连续压黑的
          * X1~X4 或 X5~X8 提前放行，十字计数仍由 cross_latched 单独去重。 */
-        int corner = ((m & 0x0FU) == 0x0FU && !(m & 0x80U))
-                  || ((m & 0xF0U) == 0xF0U && !(m & 0x01U));
-        if (!cross && corner && state.narrow_run >= CROSS_CORNER_FRAMES) {
+        if (!cross && solid_corner(m) && state.narrow_run >= CLOSE_CORNER_FRAMES) {
             state.cross_lock = 0;
         }
         else if (!narrow || cross) state.narrow_run = 0;
@@ -266,9 +276,13 @@ static int branch_side(unsigned m)
     return 0;
 }
 
-/* 岛上顶点与普通直角共用反转逻辑。中线消失或等待到期即起转。 */
+/* 岛上顶点与普通直角共用反转逻辑。区分外侧仍压线和八路全灭。 */
 static int drive_corner(uint32_t now, unsigned m, int count)
 {
+    int last_side = state.line_side;
+    state.line_side = 0;
+    if (m) state.lost_side = 0;  /* 重新见线，取消尚未执行的丢线反转 */
+
     if (state.rev_side) {
         unsigned exit_bit = state.rev_side < 0 ? REV_EXIT_LEFT : REV_EXIT_RIGHT;
         uint32_t elapsed = now - state.rev_started;
@@ -282,16 +296,49 @@ static int drive_corner(uint32_t now, unsigned m, int count)
             return 1;
         }
         state.rev_side = 0;
+        state.rearm_run = 0;
         state.rev_cool_until = now + REV_COOL_MS;
         reset_boost();
         return 0;  /* 同一拍恢复正向循迹；仍丢线则两轮正转直行。 */
     }
 
-    if (state.cross_lock || state.need_clear
-        || (int32_t)(state.rev_cool_until - now) > 0) {
+    if (state.cross_lock || state.need_clear) {
         state.pending_side = 0;
+        state.lost_side = 0;
+        state.rearm_run = 0;
         return 0;
     }
+    /* 上一弯的残留外沿不能抢转。连续回中后仅放开普通弯，岛口仍走原冷却。 */
+    if ((int32_t)(state.rev_cool_until - now) > 0 && state.rearm_run < REV_REARM_FRAMES) {
+        if (state.rearm_run >= CLOSE_CORNER_FRAMES && solid_corner(m)) {
+            state.rearm_run = REV_REARM_FRAMES;
+        }
+        else {
+            if (m && !(m & ~CENTER)) state.rearm_run++;
+            else state.rearm_run = 0;
+            state.pending_side = 0;
+            return 0;
+        }
+    }
+
+    if (!m) {
+        if (!state.lost_side) {
+            /* 高速时可能跳过 X1/X8。只记紧邻丢线前的单侧偏移，居中断路直走。 */
+            state.lost_side = state.pending_side ? state.pending_side : last_side;
+            state.pending_side = 0;
+            state.lost_since = now;
+        }
+        if (!state.lost_side) return 0;
+        if (now - state.lost_since < LOST_REV_MS) {
+            state.pd_valid = 0;
+            motor_set(DRAFT_PWM, DRAFT_PWM);
+            return 1;
+        }
+        state.pending_side = state.lost_side;
+        state.lost_side = 0;
+    }
+    else if (!(m & ~0x06U) && state.island_side <= 0) state.line_side = -1;
+    else if (!(m & ~0x60U) && state.island_side >= 0) state.line_side = 1;
 
     if (m != CENTER) state.centered_run = 0;
     if ((m & OUTER) == OUTER) {
@@ -345,6 +392,8 @@ void follow_tick(int ms)
         state.cross_run = 0;
         state.cross_clear = 0;
         state.narrow_run = 0;
+        state.rearm_run = 0;
+        state.lost_side = state.line_side = 0;
         state.clear_since = 0;
         reset_boost();
         if (!state.i2c_failed) {
@@ -385,6 +434,8 @@ void follow_tick(int ms)
     if (cross && !state.rev_side) {
         /* 弱十字去抖期间不抢转，岛内遇到十字也不触发下岛。 */
         state.pending_side = 0;
+        state.rearm_run = 0;
+        state.lost_side = state.line_side = 0;
         state.pd_valid = 0;
         motor_set(CROSS_PWM, CROSS_PWM);
         return;
@@ -412,6 +463,7 @@ void follow_tick(int ms)
         unsigned opposite = state.island_side > 0 ? 0x01U : 0x80U;
         if ((m & OUTER) == opposite) {
             state.pending_side = 0;
+            state.lost_side = state.line_side = 0; /* 屏蔽外沿造成的零掩码不算全灭 */
             m &= ~opposite;
             sum -= opposite == 0x01U ? -70 : 70;
             --count;
