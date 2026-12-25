@@ -71,7 +71,24 @@ static void check_straight(int boosted)
             assert(!state.curve_mode);
         }
     }
-    hold(0x30, 10);             /* X5 + X6 连亮，仍能进入正常弯道模式 */
+    for (int side = -1; side <= 1; side += 2) {
+        int single = side < 0 ? 0x08 : 0x10;
+        int pair = side < 0 ? 0x0c : 0x30;
+        frame(0x18);
+        hold(single, 10);
+        hold(pair, 10);
+        assert(!state.curve_mode);
+        assert(left - right + trim == side * 6 * CENTER_STEP_PWM);
+        hold(pair, 50);
+        assert(left - right + trim == side * 2 * CENTER_MAX_PWM);
+        frame(single);           /* 往中间收时立即降低上限 */
+        assert(left - right + trim == side * CENTER_MAX_PWM);
+        frame(single ^ 0x18);    /* 换侧时不能沿用上一侧的修正量 */
+        assert(left - right + trim == -side * CENTER_STEP_PWM);
+        frame(0x18);
+        assert(left == base && right == base + trim);
+    }
+    hold(0x70, 10);             /* 偏至 X7 仍可进入大差速弯道模式 */
     assert(state.curve_mode && left > right);
 }
 
@@ -389,6 +406,7 @@ static void check_first_arc(void)
     island(1, 0x18, 0x01, 0x08);
     hold(0x18, 450);  /* 出岛保护已解除，旧版在右外沿会原地反转 */
     frame(0x30);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == 2 * CENTER_STEP_PWM);
     hold(0x18, ARC_CENTER_MS + PERIOD_MS);
     assert(state.arc_phase == ARC_WAIT);
 
@@ -399,11 +417,13 @@ static void check_first_arc(void)
         }
     }
     assert(left > right && state.arc_phase == ARC_FOLLOW);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == 2 * ARC_GAIN * 70);
     int l = left, r = right;
     hold(0, ARC_GAP_MS - PERIOD_MS);
     assert(left == l && right == r);
     hold(0x40, 30);
     hold(0x30, 30);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == 2 * CENTER_MAX_PWM);
     frame(0x18);
     assert(left == ARC_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     for (int t = 0; t < ARC_CENTER_MS; t += PERIOD_MS) {

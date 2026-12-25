@@ -19,8 +19,8 @@ enum {
     I2C_FAIL_MS = 100,
     STRAIGHT_PWM = 360,
     CENTER_PWM = STRAIGHT_PWM + 180, /* 沿用原直道查表的 90 基值 + 90 中线增量 */
-    CENTER_STEP_PWM = 15,     /* 仅 X4 或 X5 亮时，每拍内轮多减 15 */
-    CENTER_MAX_PWM = 60,      /* 连续向同一侧偏移时的最大修正量 */
+    CENTER_STEP_PWM = 10,     /* 重心每偏 10，每拍内轮多减 10 */
+    CENTER_MAX_PWM = 40,      /* 重心每偏 10，内轮最多减 40 */
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
@@ -74,6 +74,7 @@ enum {
     FINISH_ISLANDS = 2,
     CROSS_STOP_COUNT = 3,
     CENTER = 0x18,             /* X4 | X5 */
+    NEAR_CENTER = 0x3C,        /* X3~X6 */
     OUTER = 0x81               /* X1 | X8 */
 };
 
@@ -86,7 +87,7 @@ static struct {
     uint32_t i2c_failed_at;
 
     int left, right, curve_mode, curve_in_cnt, curve_out_cnt;
-    int center_correction;    /* 正值减右轮，负值减左轮 */
+    int center_correction;    /* 不含右轮补偿的目标差速，正值右转 */
     int previous_error, derivative, pd_valid;
     uint32_t center_since, center_lost_at;
     int center_ok;
@@ -301,6 +302,20 @@ static int branch_side(unsigned m)
     return 0;
 }
 
+/* 普通循迹与第一岛右弧共用。按重心限制差速，换侧从零开始，
+ * 往中线收时立即收小修正量，避免上一拍的大差速把车推过中线。 */
+static int near_correction(int pos)
+{
+    int limit = CENTER_MAX_PWM * (pos < 0 ? -pos : pos) / 10;
+    int correction = state.center_correction;
+    if (pos * correction <= 0) correction = 0;
+    correction += CENTER_STEP_PWM * pos / 10;
+    if (correction > limit) correction = limit;
+    if (correction < -limit) correction = -limit;
+    state.center_correction = correction;
+    return correction;
+}
+
 /* 第一岛后的圆弧是连续窄线。扫到右外沿后按重心走弧，避免 X8
  * 触发直角反转。真直角、十字和分支仍交给各自的判定。 */
 static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
@@ -318,6 +333,7 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
         state.arc_center_since = 0;
         state.pending_side = state.line_side = state.lost_side = 0;
         state.curve_mode = state.curve_in_cnt = state.curve_out_cnt = 0;
+        state.center_correction = 0;
         state.pd_valid = 0;
     }
 
@@ -330,6 +346,8 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
         if (m & 0xC0U) state.arc_phase = ARC_FOLLOW;
         state.arc_last_seen = now;
         state.arc_pos = sum / count;
+        if (!(m & ~NEAR_CENTER)) near_correction(state.arc_pos);
+        else state.center_correction = 2 * ARC_GAIN * state.arc_pos;
     }
     else if (now - state.arc_last_seen >= ARC_GAP_MS) {
         /* 真正丢线时把最后的偏移方向交还给原有的丢线反转。 */
@@ -352,7 +370,8 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
     else {
         state.arc_center_since = 0;
     }
-    motor_set(base + ARC_GAIN * pos, base - ARC_GAIN * pos + RIGHT_TRIM_STRAIGHT);
+    int turn = state.center_correction / 2;
+    motor_set(base + turn, base - turn + RIGHT_TRIM_STRAIGHT);
     return 1;
 }
 
@@ -588,11 +607,10 @@ void follow_tick(int ms)
         return;
     }
 
-    /* 仅 X4、X5 范围内的跳变属于小偏差。入弯还要有中线外的探头压黑，
-     * 避免 X4、X5 交替单亮两拍就切到大差速。 */
-    int center_only = (m & ~CENTER) == 0U;
+    /* X3~X6 内按重心渐进纠偏，避免刚压到 X3 或 X6 就切到大差速。 */
+    int near_center = (m & ~NEAR_CENTER) == 0U;
     {
-        int centered = center_only || (m & CENTER) == CENTER;
+        int centered = near_center || (m & CENTER) == CENTER;
         int inner_off = (m & CENTER) && !centered;
 
         if (inner_off) {
@@ -623,18 +641,14 @@ void follow_tick(int ms)
 
     /* 小偏差保持居中时的外轮速度和右轮补偿，只逐步减慢内轮。
      * 换侧时从第一档重新开始，回中立即清零，不叠加量化位置的微分。 */
-    if (center_only) {
-        int side = m == 0x08U ? -1 : m == 0x10U ? 1 : 0;
-        int correction = state.center_correction;
-        if (!state.pd_valid || side * correction <= 0) correction = 0;
-        correction += side * CENTER_STEP_PWM;
-        if (correction > CENTER_MAX_PWM) correction = CENTER_MAX_PWM;
-        if (correction < -CENTER_MAX_PWM) correction = -CENTER_MAX_PWM;
-        state.center_correction = correction;
+    if (near_center) {
+        int pos = sum / count;
+        if (!state.pd_valid) state.center_correction = 0;
+        int correction = near_correction(pos);
         state.left = CENTER_PWM + (correction < 0 ? correction : 0);
         state.right = CENTER_PWM - (correction > 0 ? correction : 0);
         state.pd_valid = 1;
-        state.previous_error = sum / count;
+        state.previous_error = pos;
         state.derivative = 0;
     }
     /* 累加量直接加到轮速上，且左右反置：
@@ -684,7 +698,7 @@ void follow_tick(int ms)
 
     {
         /* 小偏差时保留机械补偿，防止单亮时右轮突然少 30。 */
-        if (center_only || (m & CENTER) == CENTER) {
+        if (near_center || (m & CENTER) == CENTER) {
             state.right += RIGHT_TRIM_STRAIGHT;
         }
 
@@ -704,7 +718,7 @@ void follow_tick(int ms)
          * 车往右偏（pos 变大）时，在查表差速之外再压一点右轮，
          * 抑制直线上的蛇形；出直角弯后的残余偏角也靠它吃掉。
          */
-        if (!center_only) {
+        if (!near_center) {
             int pos = sum / count;
             int damp;
 
