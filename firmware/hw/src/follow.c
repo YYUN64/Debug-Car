@@ -42,7 +42,7 @@ enum {
      * 先按 200/3 取整到 5ms 周期，实际 30° 需根据地面和电量标定。 */
     JUNCTION_PWM = 360,
     JUNCTION_IN_MS = 65,
-    JUNCTION_OUT_MS = 110,     /* 下岛反转，目标约 50° */
+    JUNCTION_OUT_MS = 90,      /* 下岛反转时间 */
     AFTER_STRAIGHT_UP_MS = 350,
     AFTER_STRAIGHT_UP_PWM = 420,
     AFTER_STRAIGHT_MS = 600,
