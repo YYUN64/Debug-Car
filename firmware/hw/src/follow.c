@@ -53,7 +53,8 @@ enum {
     ISLAND_COOL_MS = 1500,
     ISLAND_CLEAR_MS = 350,
 
-    CROSS_ENTER_FRAMES = 3,
+    CROSS_ENTER_FRAMES = 3,     /* 初筛：连续三帧横跨左右两侧 */
+    CROSS_CONFIRM_FRAMES = 2,   /* 复核：随后连续两帧中间六路全亮或至少七路亮 */
     CLOSE_CORNER_FRAMES = 2,   /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
     CROSS_UNLOCK_FRAMES = 5,    /* 其它图案仍需 25ms 窄线 */
     CROSS_CLEAR_FRAMES = 10,
@@ -78,7 +79,7 @@ static struct {
     int rearm_run, line_side, lost_side;
     uint32_t lost_since;
 
-    int cross_run, cross_latched, cross_clear, crosses, cross_total;
+    int cross_run, cross_confirm, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
 
     int islands_completed, island_side;  /* 0 主线，-1 左岛，+1 右岛 */
@@ -191,19 +192,26 @@ static int solid_corner(unsigned m)
         || ((m & 0xF0U) == 0xF0U && !(m & 0x01U));
 }
 
-/* 十字优先。宽黑立即锁定，X2+X7 连续三帧才锁定和计数。 */
+/* 初筛和复核使用不同帧。复核通过前不锁转向、不打断反转、不计数。 */
 static void update_cross(uint32_t now, unsigned m, int cross, int count)
 {
     int narrow = count > 0 && count <= 2;
 
-    if (cross) {
-        if (state.cross_run < CROSS_ENTER_FRAMES) state.cross_run++;
+    if (!cross) {
+        state.cross_run = 0;
+        state.cross_confirm = 0;
+    }
+    else if (state.cross_run < CROSS_ENTER_FRAMES) {
+        state.cross_run++;
+    }
+    else if ((m & 0x7EU) == 0x7EU || count >= 7) {
+        if (state.cross_confirm < CROSS_CONFIRM_FRAMES) state.cross_confirm++;
     }
     else {
-        state.cross_run = 0;
+        state.cross_confirm = 0;
     }
 
-    if (count >= 6 || state.cross_run >= CROSS_ENTER_FRAMES) {
+    if (state.cross_confirm >= CROSS_CONFIRM_FRAMES) {
         state.cross_lock = 1;
         state.narrow_run = 0;
         state.pending_side = 0;
@@ -223,7 +231,7 @@ static void update_cross(uint32_t now, unsigned m, int cross, int count)
         else if (++state.narrow_run >= CROSS_UNLOCK_FRAMES) state.cross_lock = 0;
     }
 
-    if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched) {
+    if (state.cross_confirm >= CROSS_CONFIRM_FRAMES && !state.cross_latched) {
         state.cross_latched = 1;
         state.cross_total++;
         led2_set(state.cross_total >= ISLAND_START_CROSSES);
@@ -390,6 +398,7 @@ void follow_tick(int ms)
         /* I2C 失败也会读到 0，不能当成中线消失。 */
         state.pd_valid = 0;
         state.cross_run = 0;
+        state.cross_confirm = 0;
         state.cross_clear = 0;
         state.narrow_run = 0;
         state.rearm_run = 0;
@@ -414,7 +423,9 @@ void follow_tick(int ms)
         }
     }
 
-    cross = count >= 6 || (m & 0x42U) == 0x42U;
+    /* 两端各至少一颗压线，排除仅 X1~X6 或 X3~X8 亮的单侧宽弯。 */
+    cross = (m & 0x03U) && (m & 0xC0U)
+         && (count >= 6 || (m & 0x42U) == 0x42U);
     if (!state.island_side) {
         update_cross(now, m, cross, count);
         if (!state.running) return;

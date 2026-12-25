@@ -45,6 +45,46 @@ static void crossing(void)
     hold(0x18, 60);
 }
 
+static void check_cross_confirmation(void)
+{
+    start();
+    hold(0x42, 60);             /* X2 + X7 单独亮不能计数 */
+    hold(0xdb, 60);             /* 六路分散压黑，中间有缺口 */
+    assert(!state.cross_lock && !state.cross_total);
+    hold(0x18, 60);
+    hold(0xff, 20);             /* 三帧初筛 + 一帧复核仍不够 */
+    assert(!state.cross_lock && !state.cross_total);
+    frame(0x42);                /* 弱信号打断连续复核 */
+    frame(0xff);
+    assert(!state.cross_lock && !state.cross_total);
+    frame(0x7e);                /* X2~X7 连续压黑 */
+    assert(state.cross_lock && state.cross_total == 1);
+    hold(0xff, 100);
+    assert(state.cross_total == 1);
+    hold(0x18, 60);
+    hold(0xff, 20);
+    ok = 0;
+    frame(0);
+    ok = 1;
+    frame(0xff);
+    assert(!state.cross_lock && state.cross_total == 1 && !led2);
+    hold(0xef, 20);             /* 七路压黑，容许一个探头漏读 */
+    assert(state.cross_total == 2 && led2);
+
+    for (int side = -1; side <= 1; side += 2) {
+        start();
+        hold(side < 0 ? 0x3f : 0xfc, 30);
+        frame(side < 0 ? 0x01 : 0x80);
+        assert(!state.cross_lock && !state.cross_total);
+        assert(left == side * REV_PWM && right == -left);
+        hold(0xff, 20);         /* 转弯扫到短暂宽黑不能打断反转 */
+        assert(left == side * REV_PWM && right == -left);
+        frame(0xff);
+        assert(state.cross_lock && state.cross_total == 1);
+        assert(left > 0 && right > 0);
+    }
+}
+
 static void check_corner_after_cross(int side)
 {
     int outer = side < 0 ? 0x01 : 0x80;
@@ -263,6 +303,7 @@ static void island(int side, int center, int exit_outer, int exit_center)
 
 int main(void)
 {
+    check_cross_confirmation();
     check_no_corner();
     check_lost_turn(-1);
     check_lost_turn(1);
@@ -306,8 +347,10 @@ int main(void)
     hold(0xff, 150);             /* 持续压在同一十字上只记一次 */
     assert(follow_running() && state.crosses == 2);
     hold(0x18, 60);
-    frame(0xff);
-    frame(0xff);
+    hold(0x42, 50);             /* 弱十字不得触发终点停车 */
+    assert(follow_running() && state.crosses == 2);
+    hold(0x18, 60);
+    hold(0xff, 20);
     assert(follow_running() && left > 0 && right > 0);
     frame(0xff);                 /* 第三个十字确认当拍必须停车 */
     assert(!follow_running() && follow_finished() && follow_lap_ms() > 0);
