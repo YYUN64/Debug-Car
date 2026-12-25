@@ -18,6 +18,9 @@ enum {
     PERIOD_MS = 5,
     I2C_FAIL_MS = 100,
     STRAIGHT_PWM = 360,
+    CENTER_PWM = STRAIGHT_PWM + 180, /* 沿用原直道查表的 90 基值 + 90 中线增量 */
+    CENTER_STEP_PWM = 15,     /* 仅 X4 或 X5 亮时，每拍内轮多减 15 */
+    CENTER_MAX_PWM = 60,      /* 连续向同一侧偏移时的最大修正量 */
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
@@ -74,6 +77,7 @@ static struct {
     uint32_t i2c_failed_at;
 
     int left, right, curve_mode, curve_in_cnt, curve_out_cnt;
+    int center_correction;    /* 正值减右轮，负值减左轮 */
     int previous_error, derivative, pd_valid;
     uint32_t center_since, center_lost_at;
     int center_ok;
@@ -509,14 +513,12 @@ void follow_tick(int ms)
         return;
     }
 
-    /* ---------- 直道 / 弯道模式切换（多边形：先内后外） ----------
-     * 居中 = X4 和 X5 都亮；一开始转弯，只会其中一颗亮
-     * 入弯：只有 X4 或只有 X5（内侧先偏），连续 2 帧
-     * 出弯：X4 和 X5 都亮（回到正中间），连续 5 帧
-     */
+    /* 仅 X4、X5 范围内的跳变属于小偏差。入弯还要有中线外的探头压黑，
+     * 避免 X4、X5 交替单亮两拍就切到大差速。 */
+    int center_only = (m & ~CENTER) == 0U;
     {
-        int centered = ((m & 0x18U) == 0x18U);
-        int inner_off = ((m & 0x18U) != 0U) && !centered;
+        int centered = center_only || (m & CENTER) == CENTER;
+        int inner_off = (m & CENTER) && !centered;
 
         if (inner_off) {
             state.curve_out_cnt = 0;
@@ -544,11 +546,28 @@ void follow_tick(int ms)
         }
     }
 
+    /* 小偏差保持居中时的外轮速度和右轮补偿，只逐步减慢内轮。
+     * 换侧时从第一档重新开始，回中立即清零，不叠加量化位置的微分。 */
+    if (center_only) {
+        int side = m == 0x08U ? -1 : m == 0x10U ? 1 : 0;
+        int correction = state.center_correction;
+        if (!state.pd_valid || side * correction <= 0) correction = 0;
+        correction += side * CENTER_STEP_PWM;
+        if (correction > CENTER_MAX_PWM) correction = CENTER_MAX_PWM;
+        if (correction < -CENTER_MAX_PWM) correction = -CENTER_MAX_PWM;
+        state.center_correction = correction;
+        state.left = CENTER_PWM + (correction < 0 ? correction : 0);
+        state.right = CENTER_PWM - (correction > 0 ? correction : 0);
+        state.pd_valid = 1;
+        state.previous_error = sum / count;
+        state.derivative = 0;
+    }
     /* 累加量直接加到轮速上，且左右反置：
      *   左侧传感器（X1~X4）→ 加给右轮
      *   右侧传感器（X5~X8）→ 加给左轮
      */
-    {
+    else {
+        state.center_correction = 0;
         /* 直道参数 */
         static const int k_inc[8]     = { 0, 120, 80, 90, 90, 80, 120, 0 };
         static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
@@ -586,8 +605,11 @@ void follow_tick(int ms)
 		if (state.left < 0) state.left = 0;
 		if (state.right < 0) state.right = 0;
 
-        /* 直线右轮补偿：两轮都居中时给右轮加一点，抵消右轮略慢。 */
-        if ((m & 0x18U) == 0x18U) {
+    }
+
+    {
+        /* 小偏差时保留机械补偿，防止单亮时右轮突然少 30。 */
+        if (center_only || (m & CENTER) == CENTER) {
             state.right += RIGHT_TRIM_STRAIGHT;
         }
 
@@ -607,7 +629,7 @@ void follow_tick(int ms)
          * 车往右偏（pos 变大）时，在查表差速之外再压一点右轮，
          * 抑制直线上的蛇形；出直角弯后的残余偏角也靠它吃掉。
          */
-        {
+        if (!center_only) {
             int pos = sum / count;
             int damp;
 

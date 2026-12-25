@@ -45,6 +45,36 @@ static void crossing(void)
     hold(0x18, 60);
 }
 
+static void check_straight(int boosted)
+{
+    int base = STRAIGHT_PWM + 180 + (boosted ? BOOST_DELTA : 0);
+    int trim = RIGHT_TRIM_STRAIGHT + (boosted ? BOOST_TRIM_EXTRA : 0);
+    start();
+    hold(0x18, boosted ? BOOST_AFTER_MS + 50 : 50);
+    assert(left == base && right == base + trim);
+
+    for (int i = 0; i < 20; ++i) {
+        frame(0x08);
+        assert(left == base - CENTER_STEP_PWM && right == base + trim);
+        frame(0x10);
+        assert(left == base && right == base + trim - CENTER_STEP_PWM);
+        assert(!state.curve_mode);
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        frame(0x18);
+        assert(left == base && right == base + trim);
+        for (int i = 1; i <= 8; ++i) {
+            frame(side < 0 ? 0x08 : 0x10);
+            int correction = i * CENTER_STEP_PWM;
+            if (correction > CENTER_MAX_PWM) correction = CENTER_MAX_PWM;
+            assert(left - right + trim == side * correction);
+            assert(!state.curve_mode);
+        }
+    }
+    hold(0x30, 10);             /* X5 + X6 连亮，仍能进入正常弯道模式 */
+    assert(state.curve_mode && left > right);
+}
+
 static void check_cross_confirmation(void)
 {
     start();
@@ -352,6 +382,8 @@ static void island(int side, int center, int exit_outer, int exit_center)
 
 int main(void)
 {
+    check_straight(0);
+    check_straight(1);
     check_cross_confirmation();
     check_counter_interrupt();
     check_no_corner();
