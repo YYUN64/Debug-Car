@@ -59,6 +59,13 @@ enum {
     ISLAND_COOL_MS = 1500,
     ISLAND_CLEAR_MS = 350,
 
+    /* 仅用于第一岛出口后的右圆弧。 */
+    ARC_PWM = 420,
+    ARC_GAIN = 3,              /* 偏移越大，左右轮差速越大 */
+    ARC_CENTER_MS = 180,       /* 持续回中后恢复普通循迹 */
+    ARC_GAP_MS = 30,           /* 短暂丢线时延续弧线，不立即原地转 */
+    ARC_MAX_MS = 2500,         /* 防止异常读数让圆弧控制一直占用电机 */
+
     CROSS_MIN_BLACK = 7,
     CROSS_CONFIRM_FRAMES = 2,  /* 首帧先直行，下一帧仍满足才锁定并计数 */
     CLOSE_CORNER_FRAMES = 2,   /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
@@ -69,6 +76,8 @@ enum {
     CENTER = 0x18,             /* X4 | X5 */
     OUTER = 0x81               /* X1 | X8 */
 };
+
+enum { ARC_OFF, ARC_WAIT, ARC_APPROACH, ARC_FOLLOW };
 
 static struct {
     int running, finished;
@@ -97,6 +106,8 @@ static struct {
     uint32_t clear_since;
     int junction_side;
     uint32_t junction_until, straight_until;
+    int arc_phase, arc_pos;
+    uint32_t arc_started, arc_last_seen, arc_center_since;
 } state;
 
 static void beep(uint32_t duration)
@@ -152,6 +163,7 @@ int follow_lap_ms(void) { return (int)state.lap_ms; }
 
 static void start_junction(uint32_t now, int entering, int side)
 {
+    state.arc_phase = ARC_OFF;
     state.island_side = entering ? side : 0;
     state.junction_side = side;
     state.cross_latched = 0;
@@ -181,7 +193,10 @@ static int drive_junction(uint32_t now)
     if ((int32_t)(state.straight_until - now) <= 0) {
         state.junction_side = 0;
         /* 下岛转弯和强制直行全部结束，才算完整走完一个岛。 */
-        if (!state.island_side) state.islands_completed++;
+        if (!state.island_side) {
+            state.islands_completed++;
+            if (state.islands_completed == 1) state.arc_phase = ARC_WAIT;
+        }
         return 0;
     }
 
@@ -284,6 +299,61 @@ static int branch_side(unsigned m)
     if ((m & OUTER) == 0x01U && (m & 0x0FU) != 0x0FU) return -1;
     if ((m & OUTER) == 0x80U && (m & 0xF0U) != 0xF0U) return 1;
     return 0;
+}
+
+/* 第一岛后的圆弧是连续窄线。扫到右外沿后按重心走弧，避免 X8
+ * 触发直角反转。真直角、十字和分支仍交给各自的判定。 */
+static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
+{
+    if (state.arc_phase == ARC_OFF) return 0;
+    if (state.rev_side || state.cross_lock || solid_corner(m) || branch_side(m)) {
+        state.arc_phase = ARC_OFF;
+        return 0;
+    }
+    if (state.arc_phase == ARC_WAIT) {
+        /* X6 开始减速，扫到 X7/X8 才确认入弯，轻微偏右不会消耗这次保护。 */
+        if (!(m & 0xE0U) || (m & 0x0FU) || count > 3) return 0;
+        state.arc_phase = ARC_APPROACH;
+        state.arc_started = now;
+        state.arc_center_since = 0;
+        state.pending_side = state.line_side = state.lost_side = 0;
+        state.curve_mode = state.curve_in_cnt = state.curve_out_cnt = 0;
+        state.pd_valid = 0;
+    }
+
+    if (now - state.arc_started >= ARC_MAX_MS || (m & 0x01U)) {
+        state.arc_phase = ARC_OFF;
+        return 0;
+    }
+    reset_boost();
+    if (count) {
+        if (m & 0xC0U) state.arc_phase = ARC_FOLLOW;
+        state.arc_last_seen = now;
+        state.arc_pos = sum / count;
+    }
+    else if (now - state.arc_last_seen >= ARC_GAP_MS) {
+        /* 真正丢线时把最后的偏移方向交还给原有的丢线反转。 */
+        state.arc_phase = ARC_OFF;
+        state.line_side = state.arc_pos > 10 ? 1 : state.arc_pos < -10 ? -1 : 0;
+        return 0;
+    }
+
+    int pos = state.arc_pos;
+    int base = ARC_PWM - (pos < 0 ? -pos : pos) / 2;
+    if (m && !(m & ~CENTER)) {
+        if (!state.arc_center_since) state.arc_center_since = now;
+        uint32_t elapsed = now - state.arc_center_since;
+        if (elapsed >= ARC_CENTER_MS) {
+            state.arc_phase = state.arc_phase == ARC_APPROACH ? ARC_WAIT : ARC_OFF;
+            return 0;
+        }
+        base += (CENTER_PWM - ARC_PWM) * (int)elapsed / ARC_CENTER_MS;
+    }
+    else {
+        state.arc_center_since = 0;
+    }
+    motor_set(base + ARC_GAIN * pos, base - ARC_GAIN * pos + RIGHT_TRIM_STRAIGHT);
+    return 1;
 }
 
 /* 岛上顶点与普通直角共用反转逻辑。区分外侧仍压线和八路全灭。 */
@@ -411,6 +481,7 @@ void follow_tick(int ms)
         /* I2C 失败也会读到 0，不能当成中线消失。 */
         state.pd_valid = 0;
         state.cross_confirm = 0;
+        state.arc_center_since = 0;
         if (state.counter_side) {
             state.counter_side = 0;
             motor_stop();  /* 读失败不能把 10ms 反打延长到通信超时 */
@@ -460,6 +531,8 @@ void follow_tick(int ms)
 
     if (cross && (!state.rev_side || (!state.island_side && count >= CROSS_MIN_BLACK))) {
         /* 七路强信号首帧就暂停误转。仅一帧时保留原转向，下一帧可恢复。 */
+        if (state.cross_lock) state.arc_phase = ARC_OFF;
+        state.arc_center_since = 0;
         state.counter_side = 0;
         state.pending_side = 0;
         state.rearm_run = 0;
@@ -476,6 +549,8 @@ void follow_tick(int ms)
         }
         state.counter_side = 0;
     }
+
+    if (drive_first_arc(now, m, count, sum)) return;
 
     if (ISLAND_ENABLE && state.islands_completed < FINISH_ISLANDS && !state.rev_side) {
         int side = branch_side(m);

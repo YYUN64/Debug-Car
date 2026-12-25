@@ -380,8 +380,75 @@ static void island(int side, int center, int exit_outer, int exit_center)
     hold(0x18, AFTER_STRAIGHT_MS - 30);
 }
 
+static void check_first_arc(void)
+{
+    static const int sweep[] = {0x10, 0x30, 0x20, 0x60, 0x40, 0xc0, 0x80};
+    start();
+    crossing();
+    crossing();
+    island(1, 0x18, 0x01, 0x08);
+    hold(0x18, 450);  /* 出岛保护已解除，旧版在右外沿会原地反转 */
+    frame(0x30);
+    hold(0x18, ARC_CENTER_MS + PERIOD_MS);
+    assert(state.arc_phase == ARC_WAIT);
+
+    for (unsigned i = 0; i < sizeof(sweep) / sizeof(sweep[0]); ++i) {
+        for (int j = 0; j < 6; ++j) {
+            frame(sweep[i]);
+            assert(left > 0 && right > 0 && !state.rev_side && !state.counter_side);
+        }
+    }
+    assert(left > right && state.arc_phase == ARC_FOLLOW);
+    int l = left, r = right;
+    hold(0, ARC_GAP_MS - PERIOD_MS);
+    assert(left == l && right == r);
+    hold(0x40, 30);
+    hold(0x30, 30);
+    frame(0x18);
+    assert(left == ARC_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+    for (int t = 0; t < ARC_CENTER_MS; t += PERIOD_MS) {
+        l = left;
+        frame(0x18);
+        assert(left >= l && right == left + RIGHT_TRIM_STRAIGHT);
+    }
+    assert(state.arc_phase == ARC_OFF && left == CENTER_PWM);
+    hold(0x18, BOOST_AFTER_MS + 2 * PERIOD_MS);
+    assert(left == CENTER_PWM + BOOST_DELTA);
+    hold(0x80, EDGE_PROBE_MS + PERIOD_MS);
+    assert(left == REV_PWM && right == -REV_PWM);  /* 后续普通弯恢复原逻辑 */
+}
+
+static void check_arc_interrupt(void)
+{
+    start();
+    state.arc_phase = ARC_WAIT;
+    frame(0x60);
+    frame(0xf8);  /* 宽黑直角 */
+    frame(0x80);
+    assert(state.arc_phase == ARC_OFF && right == -REV_PWM);
+
+    start();
+    state.arc_phase = ARC_WAIT;
+    frame(0xc0);
+    crossing();
+    assert(state.arc_phase == ARC_OFF && state.cross_total == 1);
+
+    start();
+    state.arc_phase = ARC_WAIT;
+    frame(0x80);
+    hold(0, ARC_GAP_MS + LOST_REV_MS);
+    assert(state.arc_phase == ARC_OFF && right == -REV_PWM);
+
+    start();
+    state.arc_phase = ARC_WAIT;
+    hold(0x60, ARC_MAX_MS + PERIOD_MS);
+    assert(state.arc_phase == ARC_OFF);
+}
+
 int main(void)
 {
+    check_first_arc();
+    check_arc_interrupt();
     check_straight(0);
     check_straight(1);
     check_cross_confirmation();
@@ -420,6 +487,7 @@ int main(void)
     hold(0x18, ISLAND_COOL_MS);
     crossing();                  /* 两岛之间的十字不能计入终点 */
     island(-1, 0x08, 0x80, 0x10);
+    assert(state.arc_phase == ARC_OFF); /* 第二次下岛不启用圆弧保护 */
     crossing();                  /* 刚结束强制直行，仍在出岛冷却期 */
     assert(follow_running() && state.crosses == 1);
     hold(0x18, ISLAND_COOL_MS);
