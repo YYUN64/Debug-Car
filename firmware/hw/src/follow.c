@@ -19,8 +19,11 @@ enum {
     I2C_FAIL_MS = 100,
     STRAIGHT_PWM = 360,
     CENTER_PWM = STRAIGHT_PWM + 180, /* 沿用原直道查表的 90 基值 + 90 中线增量 */
-    CENTER_STEP_PWM = 10,     /* 重心每偏 10，每拍内轮多减 10 */
-    CENTER_MAX_PWM = 40,      /* 重心每偏 10，内轮最多减 40 */
+    CENTER_STEP_PWM = 15,     /* X4/X5 单亮，仍用小步纠偏 */
+    CENTER_MAX_PWM = 60,
+    BEND_STEP_PWM = 50,       /* X3+X4 或 X5+X6 已经明显偏离中线 */
+    BEND_MAX_PWM = 200,
+    BEND_OUTER_PWM = 240,     /* X3 或 X6 单亮 */
     PWM_MAX = 860,
     KD_DAMP = 3,
     CROSS_PWM = 380,
@@ -41,8 +44,11 @@ enum {
     REV_EXIT_RIGHT = 0x08,
     REV_MIN_EXIT_MS = 30,
     REV_MAX_MS = 500,
-    REV_COOL_MS = 150,        /* 出弯未稳定回中时的保护时间 */
-    REV_REARM_FRAMES = 5,     /* 连续回中约 25ms，提前允许下一个直角 */
+    REV_COOL_MS = 150,        /* 岛口和宽黑直角保护 */
+    REV_REARM_FRAMES = 5,     /* 连续 X4+X5 约 25ms 后重新允许窄线触发反转 */
+    RECOVER_PWM = 420,        /* 出弯未回正时降低基速，保持双轮正转 */
+    RECOVER_GAIN = 4,         /* 最外沿时内轮仍有 420 - 4 * 70 = 140 */
+    RECOVER_GAP_MS = 30,      /* 出弯扫过外沿短暂全灭，先沿原差速找线 */
     CORNER_CLEAR_FRAMES = 5,
 
     ISLAND_START_CROSSES = 2,
@@ -95,7 +101,7 @@ static struct {
     int counter_side;
     uint32_t counter_until;
     uint32_t pending_since, rev_started, rev_cool_until;
-    int rearm_run, line_side, lost_side;
+    int recovering, recovery_pos, rearm_run, line_side, lost_side;
     uint32_t lost_since;
 
     int cross_confirm, cross_latched, cross_clear, crosses, cross_total;
@@ -165,6 +171,7 @@ int follow_lap_ms(void) { return (int)state.lap_ms; }
 static void start_junction(uint32_t now, int entering, int side)
 {
     state.arc_phase = ARC_OFF;
+    state.recovering = 0;
     state.island_side = entering ? side : 0;
     state.junction_side = side;
     state.cross_latched = 0;
@@ -230,6 +237,7 @@ static void update_cross(uint32_t now, unsigned m, int cross, int count)
     }
 
     if (state.cross_confirm >= CROSS_CONFIRM_FRAMES) {
+        state.recovering = 0;
         state.cross_lock = 1;
         state.narrow_run = 0;
         state.pending_side = 0;
@@ -306,10 +314,13 @@ static int branch_side(unsigned m)
  * 往中线收时立即收小修正量，避免上一拍的大差速把车推过中线。 */
 static int near_correction(int pos)
 {
-    int limit = CENTER_MAX_PWM * (pos < 0 ? -pos : pos) / 10;
+    int offset = pos < 0 ? -pos : pos;
+    int limit = offset <= 10 ? CENTER_MAX_PWM * offset / 10
+              : offset <= 20 ? BEND_MAX_PWM : BEND_OUTER_PWM;
+    int step = offset <= 10 ? CENTER_STEP_PWM * offset / 10 : BEND_STEP_PWM;
     int correction = state.center_correction;
     if (pos * correction <= 0) correction = 0;
-    correction += CENTER_STEP_PWM * pos / 10;
+    correction += pos < 0 ? -step : step;
     if (correction > limit) correction = limit;
     if (correction < -limit) correction = -limit;
     state.center_correction = correction;
@@ -376,7 +387,7 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
 }
 
 /* 岛上顶点与普通直角共用反转逻辑。区分外侧仍压线和八路全灭。 */
-static int drive_corner(uint32_t now, unsigned m, int count)
+static int drive_corner(uint32_t now, unsigned m, int count, int sum)
 {
     int last_side = state.line_side;
     state.line_side = 0;
@@ -398,6 +409,8 @@ static int drive_corner(uint32_t now, unsigned m, int count)
         state.rev_side = 0;
         state.rearm_run = 0;
         state.rev_cool_until = now + REV_COOL_MS;
+        state.recovering = 1;
+        state.recovery_pos = 0;
         reset_boost();
         /* 只有正常回线才反打。超时退出和十字接管都不启动反打。 */
         if (COUNTER_MS && elapsed < REV_MAX_MS) {
@@ -415,16 +428,40 @@ static int drive_corner(uint32_t now, unsigned m, int count)
         state.rearm_run = 0;
         return 0;
     }
-    /* 上一弯的残留外沿不能抢转。连续回中后仅放开普通弯，岛口仍走原冷却。 */
-    if ((int32_t)(state.rev_cool_until - now) > 0 && state.rearm_run < REV_REARM_FRAMES) {
-        if (state.rearm_run >= CLOSE_CORNER_FRAMES && solid_corner(m)) {
-            state.rearm_run = REV_REARM_FRAMES;
+    /* 出弯扫到外沿时仍是同一条线。仅靠冷却到期不能判定已经回正。 */
+    if (state.recovering) {
+        int cooled = (int32_t)(state.rev_cool_until - now) <= 0;
+        /* 岛内顶点可能只有外沿单亮，保留原来的定时放行。 */
+        if ((cooled && state.island_side && m)
+            || (solid_corner(m) && (cooled || state.rearm_run >= CLOSE_CORNER_FRAMES))) {
+            state.recovering = 0;
+        }
+        else if (m == CENTER) {
+            state.recovery_pos = 0;
+            if (++state.rearm_run >= REV_REARM_FRAMES) state.recovering = 0;
+            return 0;
         }
         else {
-            if (m && !(m & ~CENTER)) state.rearm_run++;
-            else state.rearm_run = 0;
-            state.pending_side = 0;
-            return 0;
+            state.rearm_run = 0;
+            state.pd_valid = 0;
+            reset_boost();
+            if (m) {
+                state.recovery_pos = sum / count;
+            }
+            else {
+                /* 仅 X4/X5 后全灭可能是断路，不凭这点偏移原地找线。 */
+                if (state.recovery_pos >= -10 && state.recovery_pos <= 10) return 0;
+                if (!state.lost_side) {
+                    state.lost_side = state.recovery_pos > 0 ? 1 : -1;
+                    state.lost_since = now;
+                }
+                if (now - state.lost_since >= RECOVER_GAP_MS) state.recovering = 0;
+            }
+            if (state.recovering) {
+                int turn = RECOVER_GAIN * state.recovery_pos;
+                motor_set(RECOVER_PWM + turn, RECOVER_PWM - turn + RIGHT_TRIM_STRAIGHT);
+                return 1;
+            }
         }
     }
 
@@ -508,6 +545,7 @@ void follow_tick(int ms)
         state.cross_clear = 0;
         state.narrow_run = 0;
         state.rearm_run = 0;
+        state.recovery_pos = 0;
         state.lost_side = state.line_side = 0;
         state.clear_since = 0;
         reset_boost();
@@ -555,6 +593,7 @@ void follow_tick(int ms)
         state.counter_side = 0;
         state.pending_side = 0;
         state.rearm_run = 0;
+        state.recovery_pos = 0;
         state.lost_side = state.line_side = 0;
         state.pd_valid = 0;
         motor_set(CROSS_PWM, CROSS_PWM);
@@ -599,7 +638,7 @@ void follow_tick(int ms)
             --count;
         }
     }
-    if (drive_corner(now, m, count)) return;
+    if (drive_corner(now, m, count, sum)) return;
 
     if (count == 0) {
         state.pd_valid = 0;

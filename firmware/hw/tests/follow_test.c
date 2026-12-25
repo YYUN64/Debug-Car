@@ -78,9 +78,13 @@ static void check_straight(int boosted)
         hold(single, 10);
         hold(pair, 10);
         assert(!state.curve_mode);
-        assert(left - right + trim == side * 6 * CENTER_STEP_PWM);
+        assert(left - right + trim == side * (2 * CENTER_STEP_PWM + 2 * BEND_STEP_PWM));
         hold(pair, 50);
-        assert(left - right + trim == side * 2 * CENTER_MAX_PWM);
+        assert(left - right + trim == side * BEND_MAX_PWM);
+        assert(side * (left - right) > 0 && left > 0 && right > 0);
+        hold(side < 0 ? 0x04 : 0x20, 30);
+        assert(left - right + RIGHT_TRIM_STRAIGHT == side * BEND_OUTER_PWM);
+        assert(left > 0 && right > 0);
         frame(single);           /* 往中间收时立即降低上限 */
         assert(left - right + trim == side * CENTER_MAX_PWM);
         frame(single ^ 0x18);    /* 换侧时不能沿用上一侧的修正量 */
@@ -269,6 +273,67 @@ static void check_successive_corners(int side)
     }
 }
 
+static void check_corner_recovery(int side)
+{
+    int edge = side < 0 ? 0x01 : 0x80;
+    int single = side < 0 ? 0x08 : 0x10;
+    int inner = side < 0 ? 0x04 : 0x20;
+    for (int initial = -1; initial <= 1; initial += 2) {
+        start();
+        hold(initial < 0 ? 0x01 : 0x80, EDGE_PROBE_MS + PERIOD_MS);
+        hold(CENTER, REV_MIN_EXIT_MS);
+        check_counter(initial, single);
+        hold(single, 25);           /* 单灯压线并不代表已经回正 */
+        frame(inner);
+        int turn = side * (left - right + RIGHT_TRIM_STRAIGHT);
+        assert(turn > 0);
+        for (int ms = 0; ms < 2 * REV_COOL_MS; ms += PERIOD_MS) {
+            frame(edge);            /* 同侧欠转或反侧过冲，超过原冷却也不重复反转 */
+            assert(!state.rev_side && !state.pending_side && left > 0 && right > 0);
+            assert(side * (left - right + RIGHT_TRIM_STRAIGHT) > turn);
+        }
+        int l = left, r = right;
+        hold(0, RECOVER_GAP_MS);
+        assert(left == l && right == r);
+        frame(inner);
+        assert(side * (left - right + RIGHT_TRIM_STRAIGHT) == turn);
+        hold(CENTER, 25);
+        assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+        hold(edge, EDGE_PROBE_MS + PERIOD_MS);
+        assert(left == side * REV_PWM && right == -left);
+    }
+
+    hold(CENTER, REV_MIN_EXIT_MS);
+    check_counter(side, single);
+    hold(0, RECOVER_GAP_MS + PERIOD_MS);  /* 中线断路不能凭单灯猜方向 */
+    assert(left > 0 && right > 0);
+    frame(edge);
+    hold(0, RECOVER_GAP_MS + PERIOD_MS);  /* 外沿后持续全灭仍能找线 */
+    assert(left == side * REV_PWM && right == -left);
+    hold(CENTER, REV_MIN_EXIT_MS);
+    check_counter(side, edge);
+    crossing();
+    assert(state.cross_total == 1 && !state.recovering);
+
+    start();
+    hold(edge, EDGE_PROBE_MS + PERIOD_MS);
+    hold(CENTER, REV_MIN_EXIT_MS);
+    check_counter(side, single);
+    hold(single, REV_COOL_MS);
+    frame(side < 0 ? 0x0f : 0xf0); /* 没有双灯回中，仍允许明确的下一处宽直角 */
+    frame(edge);
+    assert(left == side * REV_PWM && right == -left);
+
+    start();
+    state.island_side = side;
+    frame(edge);
+    hold(CENTER, REV_MIN_EXIT_MS);
+    check_counter(side, single);
+    hold(single, REV_COOL_MS);
+    frame(edge);                   /* 岛内下一顶点可能只有单侧外沿 */
+    assert(left == side * REV_PWM && right == -left);
+}
+
 static void check_corner(int side)
 {
     int outer = side < 0 ? 0x01 : 0x80;
@@ -406,7 +471,7 @@ static void check_first_arc(void)
     island(1, 0x18, 0x01, 0x08);
     hold(0x18, 450);  /* 出岛保护已解除，旧版在右外沿会原地反转 */
     frame(0x30);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == 2 * CENTER_STEP_PWM);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == BEND_STEP_PWM);
     hold(0x18, ARC_CENTER_MS + PERIOD_MS);
     assert(state.arc_phase == ARC_WAIT);
 
@@ -423,7 +488,7 @@ static void check_first_arc(void)
     assert(left == l && right == r);
     hold(0x40, 30);
     hold(0x30, 30);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == 2 * CENTER_MAX_PWM);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == BEND_MAX_PWM);
     frame(0x18);
     assert(left == ARC_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     for (int t = 0; t < ARC_CENTER_MS; t += PERIOD_MS) {
@@ -478,6 +543,8 @@ int main(void)
     check_lost_turn(1);
     check_successive_corners(-1);
     check_successive_corners(1);
+    check_corner_recovery(-1);
+    check_corner_recovery(1);
     check_corner_after_cross(-1);
     check_corner_after_cross(1);
     check_corner(-1);
