@@ -45,6 +45,38 @@ static void crossing(void)
     hold(0x18, 60);
 }
 
+static void check_corner_after_cross(int side)
+{
+    int outer = side < 0 ? 0x01 : 0x80;
+    int half = side < 0 ? 0x0f : 0xf0;
+
+    for (int gap = 0; gap <= 30; gap += PERIOD_MS) {
+        start();
+        crossing();
+        hold(0xff, 30);
+        hold(0x18, gap);
+        frame(half | 0x18);     /* 左侧 X1~X5 或右侧 X4~X8 */
+        frame(outer);
+        frame(0);
+        assert(!led1 && state.cross_total == 2);
+        if (gap >= 10) assert(left == side * REV_PWM && right == -left);
+        else assert(left > 0 && right > 0); /* 十字尾部或只有一帧窄线 */
+    }
+
+    start();
+    crossing();
+    hold(0xff, 30);
+    hold(0x18, 10);
+    frame(outer | 0x18);        /* 分离图案不能提前解锁上岛 */
+    assert(!led1 && left > 0 && right > 0);
+    hold(0xff, 30);             /* 同一个十字短暂变窄，不能重复计数 */
+    assert(state.cross_total == 2 && state.cross_lock);
+    hold(0x18, 10);
+    frame(half);
+    frame(0);
+    assert(left == side * REV_PWM && right == -left);
+}
+
 static void check_corner(int side)
 {
     int outer = side < 0 ? 0x01 : 0x80;
@@ -173,6 +205,8 @@ static void island(int side, int center, int exit_outer, int exit_center)
 int main(void)
 {
     check_no_corner();
+    check_corner_after_cross(-1);
+    check_corner_after_cross(1);
     check_corner(-1);
     check_corner(1);
     start();

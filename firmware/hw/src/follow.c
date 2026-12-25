@@ -52,6 +52,8 @@ enum {
     ISLAND_CLEAR_MS = 350,
 
     CROSS_ENTER_FRAMES = 3,
+    CROSS_CORNER_FRAMES = 2,    /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
+    CROSS_UNLOCK_FRAMES = 5,    /* 其它图案仍需 25ms 窄线 */
     CROSS_CLEAR_FRAMES = 10,
     FINISH_ISLANDS = 2,
     CROSS_STOP_COUNT = 3,
@@ -179,7 +181,7 @@ static int drive_junction(uint32_t now)
 }
 
 /* 十字优先。宽黑立即锁定，X2+X7 连续三帧才锁定和计数。 */
-static void update_cross(uint32_t now, int cross, int count)
+static void update_cross(uint32_t now, unsigned m, int cross, int count)
 {
     int narrow = count > 0 && count <= 2;
 
@@ -200,8 +202,15 @@ static void update_cross(uint32_t now, int cross, int count)
         }
     }
     else if (state.cross_lock) {
-        if (!narrow || cross) state.narrow_run = 0;
-        else if (++state.narrow_run >= 5) state.cross_lock = 0;
+        /* 十字后很近的直角会打断窄线计时。只对单侧连续压黑的
+         * X1~X4 或 X5~X8 提前放行，十字计数仍由 cross_latched 单独去重。 */
+        int corner = ((m & 0x0FU) == 0x0FU && !(m & 0x80U))
+                  || ((m & 0xF0U) == 0xF0U && !(m & 0x01U));
+        if (!cross && corner && state.narrow_run >= CROSS_CORNER_FRAMES) {
+            state.cross_lock = 0;
+        }
+        else if (!narrow || cross) state.narrow_run = 0;
+        else if (++state.narrow_run >= CROSS_UNLOCK_FRAMES) state.cross_lock = 0;
     }
 
     if (state.cross_run >= CROSS_ENTER_FRAMES && !state.cross_latched) {
@@ -358,7 +367,7 @@ void follow_tick(int ms)
 
     cross = count >= 6 || (m & 0x42U) == 0x42U;
     if (!state.island_side) {
-        update_cross(now, cross, count);
+        update_cross(now, m, cross, count);
         if (!state.running) return;
     }
     update_center(now, m);
