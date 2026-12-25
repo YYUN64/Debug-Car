@@ -52,23 +52,25 @@ static void check_cross_confirmation(void)
     hold(0xdb, 60);             /* 六路分散压黑，中间有缺口 */
     assert(!state.cross_lock && !state.cross_total);
     hold(0x18, 60);
-    hold(0xff, 20);             /* 三帧初筛 + 一帧复核仍不够 */
+    hold(0x7e, 50);             /* 中间六路连亮也不能计数 */
+    assert(!state.cross_lock && !state.cross_total);
+    frame(0xff);
     assert(!state.cross_lock && !state.cross_total);
     frame(0x42);                /* 弱信号打断连续复核 */
     frame(0xff);
     assert(!state.cross_lock && !state.cross_total);
-    frame(0x7e);                /* X2~X7 连续压黑 */
+    frame(0x7f);
     assert(state.cross_lock && state.cross_total == 1);
     hold(0xff, 100);
     assert(state.cross_total == 1);
     hold(0x18, 60);
-    hold(0xff, 20);
+    frame(0xff);
     ok = 0;
     frame(0);
     ok = 1;
     frame(0xff);
     assert(!state.cross_lock && state.cross_total == 1 && !led2);
-    hold(0xef, 20);             /* 七路压黑，容许一个探头漏读 */
+    frame(0xef);                /* 七路压黑，容许一个探头漏读 */
     assert(state.cross_total == 2 && led2);
 
     for (int side = -1; side <= 1; side += 2) {
@@ -77,11 +79,23 @@ static void check_cross_confirmation(void)
         frame(side < 0 ? 0x01 : 0x80);
         assert(!state.cross_lock && !state.cross_total);
         assert(left == side * REV_PWM && right == -left);
-        hold(0xff, 20);         /* 转弯扫到短暂宽黑不能打断反转 */
+        frame(0xff);            /* 强信号先暂停误转，单帧不计数 */
+        assert(left == CROSS_PWM && right == CROSS_PWM && !state.cross_total);
+        frame(side < 0 ? 0x01 : 0x80);
         assert(left == side * REV_PWM && right == -left);
-        frame(0xff);
+        frame(0x7f);
+        frame(0xfe);
         assert(state.cross_lock && state.cross_total == 1);
         assert(left > 0 && right > 0);
+
+        start();
+        frame(0x18);
+        hold(side < 0 ? 0x01 : 0x80, EDGE_PROBE_MS);
+        assert(left > 0 && right > 0);
+        frame(0xfe);
+        assert(left == CROSS_PWM && right == CROSS_PWM);
+        frame(0xff);
+        assert(state.cross_total == 1 && !state.rev_side && !state.counter_side);
     }
 }
 
@@ -154,12 +168,46 @@ static void check_lost_turn(int side)
     assert(left > 0 && right > 0);
 }
 
+static void check_counter(int side, int m)
+{
+    for (int ms = 0; ms < COUNTER_MS; ms += PERIOD_MS) {
+        assert(left == -side * COUNTER_PWM && right == -left);
+        frame(m);
+    }
+    assert(left > 0 && right > 0 && !state.counter_side);
+}
+
+static void check_counter_interrupt(void)
+{
+    if (!COUNTER_MS) return;
+    start();
+    hold(0x01, EDGE_PROBE_MS + PERIOD_MS);
+    hold(0x18, REV_MIN_EXIT_MS);
+    assert(state.counter_side == 1);
+    frame(0x7f);
+    assert(!state.counter_side && left == CROSS_PWM && right == CROSS_PWM);
+    frame(0xff);
+    assert(state.cross_total == 1 && !state.rev_side);
+
+    start();
+    hold(0x80, EDGE_PROBE_MS + PERIOD_MS);
+    hold(0x18, REV_MIN_EXIT_MS);
+    assert(state.counter_side == -1);
+    ok = 0;
+    frame(0);
+    assert(!state.counter_side && !left && !right);
+    ok = 1;
+    frame(0x18);
+    assert(left > 0 && right > 0);
+}
+
 static void check_successive_corners(int side)
 {
     start();
-    frame(side < 0 ? 0x01 : 0x80);
+    hold(side < 0 ? 0x01 : 0x80, EDGE_PROBE_MS + PERIOD_MS);
     assert(left == side * REV_PWM && right == -left);
     hold(0x18, REV_MIN_EXIT_MS);
+    check_counter(side, 0x18);
     frame(side < 0 ? 0x01 : 0x80); /* 刚出弯的残留信号不能重复起转 */
     assert(left > 0 && right > 0);
     for (int i = 0; i < 3; ++i) {
@@ -167,10 +215,10 @@ static void check_successive_corners(int side)
         hold(0x18, i == 0 ? 25 : 10);
         if (i != 0) frame(side < 0 ? 0x1f : 0xf8);
         if (i == 2) hold(0, 15);
-        else frame(side < 0 ? 0x01 : 0x80);
+        else hold(side < 0 ? 0x01 : 0x80, i == 0 ? EDGE_PROBE_MS + PERIOD_MS : PERIOD_MS);
         assert(left == side * REV_PWM && right == -left);
         hold(0x18, REV_MIN_EXIT_MS);
-        assert(left > 0 && right > 0);
+        check_counter(side, 0x18);
     }
 }
 
@@ -193,7 +241,7 @@ static void check_corner(int side)
     assert(left == side * REV_PWM && right == -left); /* 探头还没灭过 */
     frame(inner);
     frame(exit_bit);
-    assert(left > 0 && right > 0);
+    check_counter(side, exit_bit);
 
     /* 不等八路全灭。中线消失当拍起转，即使外沿已移到 X3/X6。 */
     start();
@@ -207,22 +255,23 @@ static void check_corner(int side)
     hold(exit_bit, REV_MIN_EXIT_MS - PERIOD_MS);
     assert(left == side * REV_PWM && right == -left);
     frame(0x18);
+    check_counter(side, 0x18);
     assert(left == STRAIGHT_PWM + 180 && right == left + RIGHT_TRIM_STRAIGHT);
 
-    /* 外沿单亮直接反转；超时仍没找到线则正转直行。 */
+    /* 外沿先亮时留出十字判断时间；超时仍没找到线则正转直行。 */
     start();
-    frame(outer);
+    hold(outer, EDGE_PROBE_MS + PERIOD_MS);
     assert(left == side * REV_PWM && right == -left);
     hold(0, REV_MAX_MS);
     assert(left == STRAIGHT_PWM && right == STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
 
-    /* 枚举所有满足退出条件的窄线，验证退出当拍两轮都是正转。 */
+    /* 枚举满足退出条件的窄线，验证反打结束后恢复正转。 */
     for (int m = 1; m <= 255; ++m) {
         if (!(m & exit_bit) || __builtin_popcount((unsigned)m) > 3) continue;
         start();
-        hold(outer, REV_MIN_EXIT_MS);
+        hold(outer, EDGE_PROBE_MS + REV_MIN_EXIT_MS);
         frame(m);
-        assert(left > 0 && right > 0);
+        check_counter(side, 0x18);
     }
 }
 
@@ -275,7 +324,7 @@ static void island(int side, int center, int exit_outer, int exit_center)
     frame(outer);
     assert(left == side * REV_PWM && right == -left);
     hold(0x18, REV_MIN_EXIT_MS);
-    assert(left > 0 && right > 0);
+    check_counter(side, 0x18);
     hold(0x18, ISLAND_MIN_MS);
     frame(0xff);
     assert(led1 && left > 0 && right > 0);
@@ -304,6 +353,7 @@ static void island(int side, int center, int exit_outer, int exit_center)
 int main(void)
 {
     check_cross_confirmation();
+    check_counter_interrupt();
     check_no_corner();
     check_lost_turn(-1);
     check_lost_turn(1);
@@ -350,7 +400,7 @@ int main(void)
     hold(0x42, 50);             /* 弱十字不得触发终点停车 */
     assert(follow_running() && state.crosses == 2);
     hold(0x18, 60);
-    hold(0xff, 20);
+    frame(0xff);
     assert(follow_running() && left > 0 && right > 0);
     frame(0xff);                 /* 第三个十字确认当拍必须停车 */
     assert(!follow_running() && follow_finished() && follow_lap_ms() > 0);

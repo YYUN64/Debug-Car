@@ -29,6 +29,9 @@ enum {
 
     REV_PWM = 360,
     REV_DELAY_MS = 35,        /* 外沿和中线同时压黑时的等待上限 */
+    EDGE_PROBE_MS = 10,       /* 主线单侧外沿先亮，短暂等待十字展开 */
+    COUNTER_PWM = 180,        /* 回线后沿相反方向给一个小脉冲，抑制过冲 */
+    COUNTER_MS = 10,          /* 设为 0 可关闭反打 */
     LOST_REV_MS = 10,         /* 八路连续全灭才按最近方向反转 */
     DRAFT_PWM = 150,
     REV_EXIT_LEFT = 0x10,     /* 左转等 X5，右转等 X4 */
@@ -53,8 +56,8 @@ enum {
     ISLAND_COOL_MS = 1500,
     ISLAND_CLEAR_MS = 350,
 
-    CROSS_ENTER_FRAMES = 3,     /* 初筛：连续三帧横跨左右两侧 */
-    CROSS_CONFIRM_FRAMES = 2,   /* 复核：随后连续两帧中间六路全亮或至少七路亮 */
+    CROSS_MIN_BLACK = 7,
+    CROSS_CONFIRM_FRAMES = 2,  /* 首帧先直行，下一帧仍满足才锁定并计数 */
     CLOSE_CORNER_FRAMES = 2,   /* 连续窄线 10ms 后，允许明确的单侧直角提前解锁 */
     CROSS_UNLOCK_FRAMES = 5,    /* 其它图案仍需 25ms 窄线 */
     CROSS_CLEAR_FRAMES = 10,
@@ -74,12 +77,14 @@ static struct {
     int previous_error, derivative, pd_valid;
     uint32_t center_since, center_lost_at;
     int center_ok;
-    int pending_side, rev_side, rev_exit_armed, centered_run;
+    int pending_side, edge_probe, rev_side, rev_exit_armed, centered_run;
+    int counter_side;
+    uint32_t counter_until;
     uint32_t pending_since, rev_started, rev_cool_until;
     int rearm_run, line_side, lost_side;
     uint32_t lost_since;
 
-    int cross_run, cross_confirm, cross_latched, cross_clear, crosses, cross_total;
+    int cross_confirm, cross_latched, cross_clear, crosses, cross_total;
     int cross_lock, narrow_run;
 
     int islands_completed, island_side;  /* 0 主线，-1 左岛，+1 右岛 */
@@ -192,19 +197,12 @@ static int solid_corner(unsigned m)
         || ((m & 0xF0U) == 0xF0U && !(m & 0x01U));
 }
 
-/* 初筛和复核使用不同帧。复核通过前不锁转向、不打断反转、不计数。 */
+/* 七路及以上压黑优先直行，连续两帧才锁定和计数。 */
 static void update_cross(uint32_t now, unsigned m, int cross, int count)
 {
     int narrow = count > 0 && count <= 2;
 
-    if (!cross) {
-        state.cross_run = 0;
-        state.cross_confirm = 0;
-    }
-    else if (state.cross_run < CROSS_ENTER_FRAMES) {
-        state.cross_run++;
-    }
-    else if ((m & 0x7EU) == 0x7EU || count >= 7) {
+    if (count >= CROSS_MIN_BLACK) {
         if (state.cross_confirm < CROSS_CONFIRM_FRAMES) state.cross_confirm++;
     }
     else {
@@ -303,11 +301,19 @@ static int drive_corner(uint32_t now, unsigned m, int count)
             pivot(state.rev_side, REV_PWM);
             return 1;
         }
+        int side = state.rev_side;
         state.rev_side = 0;
         state.rearm_run = 0;
         state.rev_cool_until = now + REV_COOL_MS;
         reset_boost();
-        return 0;  /* 同一拍恢复正向循迹；仍丢线则两轮正转直行。 */
+        /* 只有正常回线才反打。超时退出和十字接管都不启动反打。 */
+        if (COUNTER_MS && elapsed < REV_MAX_MS) {
+            state.counter_side = -side;
+            state.counter_until = now + COUNTER_MS;
+            pivot(state.counter_side, COUNTER_PWM);
+            return 1;
+        }
+        return 0;
     }
 
     if (state.cross_lock || state.need_clear) {
@@ -343,6 +349,7 @@ static int drive_corner(uint32_t now, unsigned m, int count)
             return 1;
         }
         state.pending_side = state.lost_side;
+        state.edge_probe = 0;
         state.lost_side = 0;
     }
     else if (!(m & ~0x06U) && state.island_side <= 0) state.line_side = -1;
@@ -356,18 +363,20 @@ static int drive_corner(uint32_t now, unsigned m, int count)
         int side = (m & 0x01U) ? -1 : 1;
         if (state.pending_side != side) {
             state.pending_side = side;
+            state.edge_probe = !state.island_side && !(m & CENTER);
             state.pending_since = now;  /* 同一侧持续亮不能反复刷新等待时间 */
         }
     }
     else if (state.pending_side && m == CENTER
-             && ++state.centered_run >= CORNER_CLEAR_FRAMES) {
+             && (state.edge_probe || ++state.centered_run >= CORNER_CLEAR_FRAMES)) {
         /* 允许过角时短暂扫过中线，但回正后不能在下一处断路触发旧转向。 */
         state.pending_side = 0;
     }
 
     if (!state.pending_side) return 0;
     state.pd_valid = 0;
-    if ((m & CENTER) && now - state.pending_since < REV_DELAY_MS) {
+    if ((state.edge_probe && now - state.pending_since < EDGE_PROBE_MS)
+        || ((m & CENTER) && now - state.pending_since < REV_DELAY_MS)) {
         motor_set(DRAFT_PWM, DRAFT_PWM);
         return 1;
     }
@@ -397,8 +406,11 @@ void follow_tick(int ms)
     if (!track_ok()) {
         /* I2C 失败也会读到 0，不能当成中线消失。 */
         state.pd_valid = 0;
-        state.cross_run = 0;
         state.cross_confirm = 0;
+        if (state.counter_side) {
+            state.counter_side = 0;
+            motor_stop();  /* 读失败不能把 10ms 反打延长到通信超时 */
+        }
         state.cross_clear = 0;
         state.narrow_run = 0;
         state.rearm_run = 0;
@@ -442,14 +454,23 @@ void follow_tick(int ms)
         }
     }
 
-    if (cross && !state.rev_side) {
-        /* 弱十字去抖期间不抢转，岛内遇到十字也不触发下岛。 */
+    if (cross && (!state.rev_side || (!state.island_side && count >= CROSS_MIN_BLACK))) {
+        /* 七路强信号首帧就暂停误转。仅一帧时保留原转向，下一帧可恢复。 */
+        state.counter_side = 0;
         state.pending_side = 0;
         state.rearm_run = 0;
         state.lost_side = state.line_side = 0;
         state.pd_valid = 0;
         motor_set(CROSS_PWM, CROSS_PWM);
         return;
+    }
+
+    if (state.counter_side) {
+        if ((int32_t)(state.counter_until - now) > 0) {
+            pivot(state.counter_side, COUNTER_PWM);
+            return;
+        }
+        state.counter_side = 0;
     }
 
     if (ISLAND_ENABLE && state.islands_completed < FINISH_ISLANDS && !state.rev_side) {
