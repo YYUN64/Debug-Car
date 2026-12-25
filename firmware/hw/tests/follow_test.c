@@ -55,18 +55,39 @@ static void check_straight(int boosted)
 
     for (int i = 0; i < 20; ++i) {
         frame(0x08);
-        assert(left == base - CENTER_STEP_PWM && right == base + trim);
+        assert(left == base && right == base + trim);
         frame(0x10);
-        assert(left == base && right == base + trim - CENTER_STEP_PWM);
+        assert(left == base && right == base + trim);
     }
     for (int side = -1; side <= 1; side += 2) {
+        int single = side < 0 ? 0x08 : 0x10;
         frame(0x18);
         assert(left == base && right == base + trim);
+        hold(single, 10);
+        assert(left == base && right == base + trim);
+        frame(CENTER);
+        hold(single ^ CENTER, 10);
+        assert(left == base && right == base + trim);
+        hold(single, 10);    /* 反侧两帧不能带入本侧 */
+        assert(left == base && right == base + trim);
         for (int i = 1; i <= 8; ++i) {
-            frame(side < 0 ? 0x08 : 0x10);
+            frame(single);
             int correction = i * CENTER_STEP_PWM;
             if (correction > 10 * CENTER_KP) correction = 10 * CENTER_KP;
             assert(left - right + trim == side * correction);
+        }
+        frame(single ^ CENTER);
+        assert(left == base && right == base + trim);
+    }
+    if (!boosted) {
+        for (int failed = 0; failed <= 1; ++failed) {
+            frame(CENTER);
+            hold(0x10, 10);
+            ok = !failed;
+            frame(0);             /* 全灭和通信失败都打断连续确认 */
+            ok = 1;
+            frame(0x10);
+            assert(left == base && right == base + trim);
         }
     }
 }
@@ -77,7 +98,7 @@ static void check_bend(int side)
     const int right_masks[] = {0x10, 0x30, 0x20, 0x60, 0x40};
     const int *sensors = side < 0 ? left_masks : right_masks;
     const int target[] = {50, 180, 310, 440, 560};
-    const int first[] = {8, 78, 148, 218, 288};
+    const int first[] = {0, 78, 148, 218, 288};
     int single = side < 0 ? 0x08 : 0x10;
     start();
     for (int i = 0; i < 5; ++i) {
@@ -94,20 +115,20 @@ static void check_bend(int side)
     /* 逐拍向外扫时，不能因只剩 X2/X7 而减小差速。 */
     hold(CENTER, BOOST_AFTER_MS + 50);
     assert(left == CENTER_PWM + BOOST_DELTA);
-    int last = 0;
+    int last = -1;
     for (int i = 0; i < 5; ++i) {
         int m = sensors[i];
         frame(m);
         int trim = RIGHT_TRIM_STRAIGHT + (i == 0 ? BOOST_TRIM_EXTRA : 0);
         int turn = side * (left - right + trim);
         assert(turn > last && turn <= target[i]);
-        if (i == 1) assert(!state.center_ok && turn == first[0] + first[1]);
+        if (i == 1) assert(!state.center_ok && turn == first[1]);
         last = turn;
     }
-    frame(single);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == side * target[0]);
+    frame(single);           /* 从外侧回中，立即撤掉之前的大差速 */
+    assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     frame(single ^ CENTER);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == -side * CENTER_STEP_PWM);
+    assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     frame(CENTER);
     assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     hold(CENTER, BOOST_AFTER_MS + 2 * PERIOD_MS);
@@ -301,6 +322,15 @@ static void check_corner_recovery(int side)
         hold(initial < 0 ? 0x01 : 0x80, EDGE_PROBE_MS + PERIOD_MS);
         hold(CENTER, REV_MIN_EXIT_MS);
         check_counter(initial, single);
+        for (int i = 0; i < 12; ++i) {
+            frame(i % 2 ? single : single ^ CENTER);
+            assert(state.recovering && !state.rearm_run);
+            assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+        }
+        frame(single);
+        assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+        frame(single);
+        assert(left - right + RIGHT_TRIM_STRAIGHT == side * CENTER_STEP_PWM);
         hold(single, 25);           /* 单灯压线并不代表已经回正 */
         frame(inner);
         int turn = side * (left - right + RIGHT_TRIM_STRAIGHT);

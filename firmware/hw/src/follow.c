@@ -21,6 +21,7 @@ enum {
     CENTER_PWM = STRAIGHT_PWM + 180, /* 沿用原直道查表的 90 基值 + 90 中线增量 */
     CENTER_KP = 5,            /* 重心在 ±10 以内，轻修直线 */
     BEND_KP = 13,             /* 超出 ±10 的部分按更高斜率增加差速 */
+    CENTER_CONFIRM_FRAMES = 3, /* 同侧微偏连续三拍才纠偏 */
     CENTER_STEP_PWM = 8,      /* 中线单亮时每 5ms 最多增加的差速 */
     BEND_STEP_GAIN = 7,       /* 偏得越远，越快达到目标差速 */
     TURN_MAX_PWM = 560,
@@ -98,6 +99,7 @@ static struct {
     uint32_t i2c_failed_at;
 
     int correction;           /* 不含右轮补偿的目标差速，正值右转 */
+    int small_run;            /* 带方向的连续微偏帧数，左负右正 */
     uint32_t center_since, center_lost_at;
     int center_ok;
     int pending_side, edge_probe, rev_side, rev_exit_armed, centered_run;
@@ -127,10 +129,16 @@ static void beep(uint32_t duration)
     GPIOC->BSRR = 1U << 13;
 }
 
+static void reset_correction(void)
+{
+    state.correction = 0;
+    state.small_run = 0;
+}
+
 /* 反转和结束反转都当拍切换，避免斜率限制把定时转弯拖长。 */
 static void pivot(int side, int pwm)
 {
-    state.correction = 0;
+    reset_correction();
     motor_set(side * pwm, -side * pwm);
 }
 
@@ -181,7 +189,7 @@ static void start_junction(uint32_t now, int entering, int side)
     state.cross_clear = 0;
     state.pending_side = 0;
     state.lost_side = state.line_side = 0;
-    state.correction = 0;
+    reset_correction();
     reset_boost();
     if (entering) {
         state.island_since = now;
@@ -331,6 +339,16 @@ static void drive_line(uint32_t now, int pos)
     int limit = CENTER_KP * (offset - excess) + BEND_KP * excess;
     int step = CENTER_STEP_PWM + BEND_STEP_GAIN * excess;
     if (limit > TURN_MAX_PWM) limit = TURN_MAX_PWM;
+    /* 只过滤中线附近的短暂偏移。折线直接响应，从弯里收回时先撤力。 */
+    if (offset && !excess) {
+        int side = pos < 0 ? -1 : 1;
+        if (state.small_run * side <= 0) reset_correction();
+        if (state.small_run * side < CENTER_CONFIRM_FRAMES) state.small_run += side;
+        if (state.small_run * side < CENTER_CONFIRM_FRAMES) limit = 0;
+    }
+    else {
+        state.small_run = 0;
+    }
     state.correction = ramp_correction(state.correction, pos, limit, step);
 
     /* 折线仍压着 X4 或 X5 时也退出长直道提速，回正后重新计时。 */
@@ -366,7 +384,7 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
         state.arc_center_since = 0;
         state.pending_side = state.line_side = state.lost_side = 0;
         state.arc_correction = 0;
-        state.correction = 0;
+        reset_correction();
     }
 
     if (now - state.arc_started >= ARC_MAX_MS || (m & 0x01U)) {
@@ -464,14 +482,19 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
             || (solid_corner(m) && (cooled || state.rearm_run >= CLOSE_CORNER_FRAMES))) {
             state.recovering = 0;
         }
-        else if (m == CENTER) {
+        else if (m && !(m & ~CENTER)) {
+            /* X4/X5 单亮也走直线微调，只有双亮才累计回正帧数。 */
             state.recovery_pos = 0;
-            if (++state.rearm_run >= REV_REARM_FRAMES) state.recovering = 0;
+            if (m != CENTER) {
+                state.rearm_run = 0;
+                reset_boost();
+            }
+            else if (++state.rearm_run >= REV_REARM_FRAMES) state.recovering = 0;
             return 0;
         }
         else {
             state.rearm_run = 0;
-            state.correction = 0;
+            reset_correction();
             reset_boost();
             if (m) {
                 state.recovery_pos = sum / count;
@@ -502,7 +525,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
         }
         if (!state.lost_side) return 0;
         if (now - state.lost_since < LOST_REV_MS) {
-            state.correction = 0;
+            reset_correction();
             motor_set(DRAFT_PWM, DRAFT_PWM);
             return 1;
         }
@@ -532,7 +555,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
     }
 
     if (!state.pending_side) return 0;
-    state.correction = 0;
+    reset_correction();
     if ((state.edge_probe && now - state.pending_since < EDGE_PROBE_MS)
         || ((m & CENTER) && now - state.pending_since < REV_DELAY_MS)) {
         motor_set(DRAFT_PWM, DRAFT_PWM);
@@ -563,7 +586,7 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     if (!track_ok()) {
         /* I2C 失败也会读到 0，不能当成中线消失。 */
-        state.correction = 0;
+        reset_correction();
         state.cross_confirm = 0;
         state.arc_center_since = 0;
         if (state.counter_side) {
@@ -623,7 +646,7 @@ void follow_tick(int ms)
         state.rearm_run = 0;
         state.recovery_pos = 0;
         state.lost_side = state.line_side = 0;
-        state.correction = 0;
+        reset_correction();
         motor_set(CROSS_PWM, CROSS_PWM);
         return;
     }
@@ -669,7 +692,7 @@ void follow_tick(int ms)
     if (drive_corner(now, m, count, sum)) return;
 
     if (count == 0) {
-        state.correction = 0;
+        reset_correction();
         motor_set(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
         return;
     }
