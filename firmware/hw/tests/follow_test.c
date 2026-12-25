@@ -58,7 +58,6 @@ static void check_straight(int boosted)
         assert(left == base - CENTER_STEP_PWM && right == base + trim);
         frame(0x10);
         assert(left == base && right == base + trim - CENTER_STEP_PWM);
-        assert(!state.curve_mode);
     }
     for (int side = -1; side <= 1; side += 2) {
         frame(0x18);
@@ -66,34 +65,53 @@ static void check_straight(int boosted)
         for (int i = 1; i <= 8; ++i) {
             frame(side < 0 ? 0x08 : 0x10);
             int correction = i * CENTER_STEP_PWM;
-            if (correction > CENTER_MAX_PWM) correction = CENTER_MAX_PWM;
+            if (correction > 10 * CENTER_KP) correction = 10 * CENTER_KP;
             assert(left - right + trim == side * correction);
-            assert(!state.curve_mode);
         }
     }
-    for (int side = -1; side <= 1; side += 2) {
-        int single = side < 0 ? 0x08 : 0x10;
-        int pair = side < 0 ? 0x0c : 0x30;
-        frame(0x18);
-        hold(single, 10);
-        hold(pair, 10);
-        assert(!state.curve_mode);
-        assert(left - right + trim == side * (2 * CENTER_STEP_PWM + 2 * BEND_STEP_PWM));
-        hold(pair, 50);
-        assert(left - right + trim == side * BEND_MAX_PWM);
-        assert(side * (left - right) > 0 && left > 0 && right > 0);
-        hold(side < 0 ? 0x04 : 0x20, 30);
-        assert(left - right + RIGHT_TRIM_STRAIGHT == side * BEND_OUTER_PWM);
-        assert(left > 0 && right > 0);
-        frame(single);           /* 往中间收时立即降低上限 */
-        assert(left - right + trim == side * CENTER_MAX_PWM);
-        frame(single ^ 0x18);    /* 换侧时不能沿用上一侧的修正量 */
-        assert(left - right + trim == -side * CENTER_STEP_PWM);
-        frame(0x18);
-        assert(left == base && right == base + trim);
+}
+
+static void check_bend(int side)
+{
+    const int left_masks[] = {0x08, 0x0c, 0x04, 0x06, 0x02};
+    const int right_masks[] = {0x10, 0x30, 0x20, 0x60, 0x40};
+    const int *sensors = side < 0 ? left_masks : right_masks;
+    const int target[] = {50, 180, 310, 440, 560};
+    const int first[] = {8, 78, 148, 218, 288};
+    int single = side < 0 ? 0x08 : 0x10;
+    start();
+    for (int i = 0; i < 5; ++i) {
+        int m = sensors[i];
+        frame(CENTER);
+        frame(m);
+        assert(left - right + RIGHT_TRIM_STRAIGHT == side * first[i]);
+        hold(m, 40);
+        assert(left - right + RIGHT_TRIM_STRAIGHT == side * target[i]);
+        assert(left >= INNER_MIN_PWM && right >= INNER_MIN_PWM);
+        assert(left <= PWM_MAX && right <= PWM_MAX && !state.rev_side);
     }
-    hold(0x70, 10);             /* 偏至 X7 仍可进入大差速弯道模式 */
-    assert(state.curve_mode && left > right);
+
+    /* 逐拍向外扫时，不能因只剩 X2/X7 而减小差速。 */
+    hold(CENTER, BOOST_AFTER_MS + 50);
+    assert(left == CENTER_PWM + BOOST_DELTA);
+    int last = 0;
+    for (int i = 0; i < 5; ++i) {
+        int m = sensors[i];
+        frame(m);
+        int trim = RIGHT_TRIM_STRAIGHT + (i == 0 ? BOOST_TRIM_EXTRA : 0);
+        int turn = side * (left - right + trim);
+        assert(turn > last && turn <= target[i]);
+        if (i == 1) assert(!state.center_ok && turn == first[0] + first[1]);
+        last = turn;
+    }
+    frame(single);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == side * target[0]);
+    frame(single ^ CENTER);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == -side * CENTER_STEP_PWM);
+    frame(CENTER);
+    assert(left == CENTER_PWM && right == left + RIGHT_TRIM_STRAIGHT);
+    hold(CENTER, BOOST_AFTER_MS + 2 * PERIOD_MS);
+    assert(left == CENTER_PWM + BOOST_DELTA);
 }
 
 static void check_cross_confirmation(void)
@@ -471,7 +489,7 @@ static void check_first_arc(void)
     island(1, 0x18, 0x01, 0x08);
     hold(0x18, 450);  /* 出岛保护已解除，旧版在右外沿会原地反转 */
     frame(0x30);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == BEND_STEP_PWM);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == ARC_BEND_STEP);
     hold(0x18, ARC_CENTER_MS + PERIOD_MS);
     assert(state.arc_phase == ARC_WAIT);
 
@@ -488,7 +506,7 @@ static void check_first_arc(void)
     assert(left == l && right == r);
     hold(0x40, 30);
     hold(0x30, 30);
-    assert(left - right + RIGHT_TRIM_STRAIGHT == BEND_MAX_PWM);
+    assert(left - right + RIGHT_TRIM_STRAIGHT == ARC_BEND_MAX);
     frame(0x18);
     assert(left == ARC_PWM && right == left + RIGHT_TRIM_STRAIGHT);
     for (int t = 0; t < ARC_CENTER_MS; t += PERIOD_MS) {
@@ -536,6 +554,8 @@ int main(void)
     check_arc_interrupt();
     check_straight(0);
     check_straight(1);
+    check_bend(-1);
+    check_bend(1);
     check_cross_confirmation();
     check_counter_interrupt();
     check_no_corner();

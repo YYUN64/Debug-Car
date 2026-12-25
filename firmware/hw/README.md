@@ -98,10 +98,23 @@ make TOOLCHAIN=/path/to/gcc-arm-none-eabi/bin/arm-none-eabi-
 反转最多 500 ms。普通丢线或反转超时仍全灭时，
 左轮 PWM 为 360，右轮为 390，包含 `RIGHT_TRIM_STRAIGHT` 的 30 点补偿。
 基础 PWM 由 `STRAIGHT_PWM` 设置。正常直道仅 X4、X5 同时压线时，左右轮为 540 / 570，长直道提速后为 620 / 668。
-只有 X3～X6 范围内压线时，普通循迹和第一岛右弧都按重心渐进纠偏，保留右轮补偿，不叠加微分。
-X4 或 X5 单亮时，每拍增加 `CENTER_STEP_PWM`（15），最多修正 `CENTER_MAX_PWM`（60）。
-X3+X4 或 X5+X6 同亮时，每拍增加 `BEND_STEP_PWM`（50），上限为 `BEND_MAX_PWM`（200）。
-X3 或 X6 单亮时上限提高到 `BEND_OUTER_PWM`（240）。回中立即清零，换侧从第一档开始。
+
+普通循迹按压线探头的平均位置算差速。X2～X7 的位置依次为 −50、−30、−10、10、30、50。
+偏移绝对值前 10 个单位乘 `CENTER_KP`（5），超出的部分乘 `BEND_KP`（13），两项相加，
+上限为 `TURN_MAX_PWM`（560）。下表为右偏时的纠偏量，左偏镜像，均不含右轮机械补偿。
+
+| 压线探头 | 从居中开始的首帧纠偏 | 持续压线的目标纠偏 |
+| --- | ---: | ---: |
+| X5 | 8 | 50 |
+| X5 + X6 | 78 | 180 |
+| X6 | 148 | 310 |
+| X6 + X7 | 218 | 440 |
+| X7 | 288 | 560 |
+
+每 5 ms 最多增加 `CENTER_STEP_PWM`（8）加上超出 10 的偏移量乘 `BEND_STEP_GAIN`（7）。
+回中立即收力，换侧从零起算。先减慢内轮，降到 `INNER_MIN_PWM`（150）后再提高外轮速度。
+偏移绝对值超过 10 就取消长直道加速，回中后重新计时。直线来回摆时可先调低 `CENTER_STEP_PWM`，
+折线转向不足时可调高 `BEND_KP`，响应太晚时再调高 `BEND_STEP_GAIN`。第一岛右弧单独使用 `ARC_` 参数。
 
 直角反打结束后，若线仍偏在一侧，以 `RECOVER_PWM`（420）为基速，两轮按重心分别加减
 `RECOVER_GAIN`（4）乘以偏移量。即使只剩 X1 或 X8 亮也保持双轮正转。偏到 X3/X6 或更远后全灭，
@@ -168,7 +181,7 @@ LED1 从上岛触发亮到识别出口。下岛按当前帧的外沿方向反向
 | `src/menu_board.c` | `menu_render()`：把 `lines[][]` 画到 OLED 并整屏刷新；巡线屏底部画 8 路传感器条 |
 | `src/motor.c` / `motor.h` | TB6612 方向脚（PB12~PB15）+ TIM1 PWM（PA8/PA11，1 kHz） |
 | `src/track.c` / `track.h` | 八路灰度（I2C 0x12，PB10/PB11 软 I2C）、掩码 `track_mask()` |
-| `src/follow.c` | 循迹：查表差速 + 滤波 D + 中线消失或等待到期反转 + 左右上/下岛 + 十字 |
+| `src/follow.c` | 按重心分段线性纠偏、直角反转和出弯回线、左右上/下岛、十字计数 |
 | `src/usart.c` / `usart.h` | 调试串口 USART1（PA9=TX / PA10=RX），115200；停车时每秒 `hb` |
 | `src/oled.c` / `oled.h` | 软件 I2C（PB11 / PB10）+ SSD1306 初始化、整屏按页刷新 |
 | `src/gfx.c` / `gfx.h` | 1 KB 显存 + 5x7 ASCII 文字（`gfx_text()` 等） |

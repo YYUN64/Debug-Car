@@ -19,13 +19,13 @@ enum {
     I2C_FAIL_MS = 100,
     STRAIGHT_PWM = 360,
     CENTER_PWM = STRAIGHT_PWM + 180, /* 沿用原直道查表的 90 基值 + 90 中线增量 */
-    CENTER_STEP_PWM = 15,     /* X4/X5 单亮，仍用小步纠偏 */
-    CENTER_MAX_PWM = 60,
-    BEND_STEP_PWM = 50,       /* X3+X4 或 X5+X6 已经明显偏离中线 */
-    BEND_MAX_PWM = 200,
-    BEND_OUTER_PWM = 240,     /* X3 或 X6 单亮 */
+    CENTER_KP = 5,            /* 重心在 ±10 以内，轻修直线 */
+    BEND_KP = 13,             /* 超出 ±10 的部分按更高斜率增加差速 */
+    CENTER_STEP_PWM = 8,      /* 中线单亮时每 5ms 最多增加的差速 */
+    BEND_STEP_GAIN = 7,       /* 偏得越远，越快达到目标差速 */
+    TURN_MAX_PWM = 560,
+    INNER_MIN_PWM = 150,      /* 先减内轮，达到下限后再加外轮 */
     PWM_MAX = 860,
-    KD_DAMP = 3,
     CROSS_PWM = 380,
     RIGHT_TRIM_STRAIGHT = 30, /* 右轮机械补偿，只用于直行 */
     BOOST_TRIM_EXTRA = 18,
@@ -67,6 +67,11 @@ enum {
 
     /* 仅用于第一岛出口后的右圆弧。 */
     ARC_PWM = 420,
+    ARC_CENTER_STEP = 15,     /* 保留第一岛右弧原有的中线和小弯标定 */
+    ARC_CENTER_MAX = 60,
+    ARC_BEND_STEP = 50,
+    ARC_BEND_MAX = 200,
+    ARC_OUTER_MAX = 240,
     ARC_GAIN = 3,              /* 偏移越大，左右轮差速越大 */
     ARC_CENTER_MS = 180,       /* 持续回中后恢复普通循迹 */
     ARC_GAP_MS = 30,           /* 短暂丢线时延续弧线，不立即原地转 */
@@ -92,9 +97,7 @@ static struct {
     int i2c_failed;
     uint32_t i2c_failed_at;
 
-    int left, right, curve_mode, curve_in_cnt, curve_out_cnt;
-    int center_correction;    /* 不含右轮补偿的目标差速，正值右转 */
-    int previous_error, derivative, pd_valid;
+    int correction;           /* 不含右轮补偿的目标差速，正值右转 */
     uint32_t center_since, center_lost_at;
     int center_ok;
     int pending_side, edge_probe, rev_side, rev_exit_armed, centered_run;
@@ -113,7 +116,7 @@ static struct {
     uint32_t clear_since;
     int junction_side;
     uint32_t junction_until, straight_until;
-    int arc_phase, arc_pos;
+    int arc_phase, arc_pos, arc_correction;
     uint32_t arc_started, arc_last_seen, arc_center_since;
 } state;
 
@@ -127,7 +130,7 @@ static void beep(uint32_t duration)
 /* 反转和结束反转都当拍切换，避免斜率限制把定时转弯拖长。 */
 static void pivot(int side, int pwm)
 {
-    state.pd_valid = 0;
+    state.correction = 0;
     motor_set(side * pwm, -side * pwm);
 }
 
@@ -178,7 +181,7 @@ static void start_junction(uint32_t now, int entering, int side)
     state.cross_clear = 0;
     state.pending_side = 0;
     state.lost_side = state.line_side = 0;
-    state.pd_valid = 0;
+    state.correction = 0;
     reset_boost();
     if (entering) {
         state.island_since = now;
@@ -310,21 +313,40 @@ static int branch_side(unsigned m)
     return 0;
 }
 
-/* 普通循迹与第一岛右弧共用。按重心限制差速，换侧从零开始，
- * 往中线收时立即收小修正量，避免上一拍的大差速把车推过中线。 */
-static int near_correction(int pos)
+/* 只限制加大纠偏的速度。回中立即收力，换侧不继承原方向的差速。 */
+static int ramp_correction(int previous, int pos, int limit, int step)
+{
+    int magnitude = previous < 0 ? -previous : previous;
+    if (pos * previous <= 0) magnitude = 0;
+    magnitude += step;
+    if (magnitude > limit) magnitude = limit;
+    return pos < 0 ? -magnitude : magnitude;
+}
+
+/* 普通循迹：重心来自全部压线探头，X2~X7 共用连续的分段线性目标。 */
+static void drive_line(uint32_t now, int pos)
 {
     int offset = pos < 0 ? -pos : pos;
-    int limit = offset <= 10 ? CENTER_MAX_PWM * offset / 10
-              : offset <= 20 ? BEND_MAX_PWM : BEND_OUTER_PWM;
-    int step = offset <= 10 ? CENTER_STEP_PWM * offset / 10 : BEND_STEP_PWM;
-    int correction = state.center_correction;
-    if (pos * correction <= 0) correction = 0;
-    correction += pos < 0 ? -step : step;
-    if (correction > limit) correction = limit;
-    if (correction < -limit) correction = -limit;
-    state.center_correction = correction;
-    return correction;
+    int excess = offset > 10 ? offset - 10 : 0;
+    int limit = CENTER_KP * (offset - excess) + BEND_KP * excess;
+    int step = CENTER_STEP_PWM + BEND_STEP_GAIN * excess;
+    if (limit > TURN_MAX_PWM) limit = TURN_MAX_PWM;
+    state.correction = ramp_correction(state.correction, pos, limit, step);
+
+    /* 折线仍压着 X4 或 X5 时也退出长直道提速，回正后重新计时。 */
+    if (excess) reset_boost();
+    int boosted = state.center_ok && now - state.center_since > BOOST_AFTER_MS;
+    int outer = CENTER_PWM + (boosted ? BOOST_DELTA : 0);
+    int trim = RIGHT_TRIM_STRAIGHT + (boosted ? BOOST_TRIM_EXTRA : 0);
+    int magnitude = state.correction < 0 ? -state.correction : state.correction;
+    int inner = outer - magnitude;
+    if (inner < INNER_MIN_PWM) {
+        inner = INNER_MIN_PWM;
+        outer = inner + magnitude;
+        if (outer > PWM_MAX - trim) outer = PWM_MAX - trim;
+    }
+    if (state.correction < 0) motor_set(inner, outer + trim);
+    else motor_set(outer, inner + trim);
 }
 
 /* 第一岛后的圆弧是连续窄线。扫到右外沿后按重心走弧，避免 X8
@@ -343,9 +365,8 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
         state.arc_started = now;
         state.arc_center_since = 0;
         state.pending_side = state.line_side = state.lost_side = 0;
-        state.curve_mode = state.curve_in_cnt = state.curve_out_cnt = 0;
-        state.center_correction = 0;
-        state.pd_valid = 0;
+        state.arc_correction = 0;
+        state.correction = 0;
     }
 
     if (now - state.arc_started >= ARC_MAX_MS || (m & 0x01U)) {
@@ -357,8 +378,15 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
         if (m & 0xC0U) state.arc_phase = ARC_FOLLOW;
         state.arc_last_seen = now;
         state.arc_pos = sum / count;
-        if (!(m & ~NEAR_CENTER)) near_correction(state.arc_pos);
-        else state.center_correction = 2 * ARC_GAIN * state.arc_pos;
+        if (!(m & ~NEAR_CENTER)) {
+            int offset = state.arc_pos < 0 ? -state.arc_pos : state.arc_pos;
+            int limit = offset <= 10 ? ARC_CENTER_MAX * offset / 10
+                      : offset <= 20 ? ARC_BEND_MAX : ARC_OUTER_MAX;
+            int step = offset <= 10 ? ARC_CENTER_STEP * offset / 10 : ARC_BEND_STEP;
+            state.arc_correction = ramp_correction(state.arc_correction, state.arc_pos,
+                                                   limit, step);
+        }
+        else state.arc_correction = 2 * ARC_GAIN * state.arc_pos;
     }
     else if (now - state.arc_last_seen >= ARC_GAP_MS) {
         /* 真正丢线时把最后的偏移方向交还给原有的丢线反转。 */
@@ -381,7 +409,7 @@ static int drive_first_arc(uint32_t now, unsigned m, int count, int sum)
     else {
         state.arc_center_since = 0;
     }
-    int turn = state.center_correction / 2;
+    int turn = state.arc_correction / 2;
     motor_set(base + turn, base - turn + RIGHT_TRIM_STRAIGHT);
     return 1;
 }
@@ -443,7 +471,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
         }
         else {
             state.rearm_run = 0;
-            state.pd_valid = 0;
+            state.correction = 0;
             reset_boost();
             if (m) {
                 state.recovery_pos = sum / count;
@@ -474,7 +502,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
         }
         if (!state.lost_side) return 0;
         if (now - state.lost_since < LOST_REV_MS) {
-            state.pd_valid = 0;
+            state.correction = 0;
             motor_set(DRAFT_PWM, DRAFT_PWM);
             return 1;
         }
@@ -504,7 +532,7 @@ static int drive_corner(uint32_t now, unsigned m, int count, int sum)
     }
 
     if (!state.pending_side) return 0;
-    state.pd_valid = 0;
+    state.correction = 0;
     if ((state.edge_probe && now - state.pending_since < EDGE_PROBE_MS)
         || ((m & CENTER) && now - state.pending_since < REV_DELAY_MS)) {
         motor_set(DRAFT_PWM, DRAFT_PWM);
@@ -535,7 +563,7 @@ void follow_tick(int ms)
     m = (unsigned)track_mask() & 0xFFU;
     if (!track_ok()) {
         /* I2C 失败也会读到 0，不能当成中线消失。 */
-        state.pd_valid = 0;
+        state.correction = 0;
         state.cross_confirm = 0;
         state.arc_center_since = 0;
         if (state.counter_side) {
@@ -595,7 +623,7 @@ void follow_tick(int ms)
         state.rearm_run = 0;
         state.recovery_pos = 0;
         state.lost_side = state.line_side = 0;
-        state.pd_valid = 0;
+        state.correction = 0;
         motor_set(CROSS_PWM, CROSS_PWM);
         return;
     }
@@ -641,150 +669,10 @@ void follow_tick(int ms)
     if (drive_corner(now, m, count, sum)) return;
 
     if (count == 0) {
-        state.pd_valid = 0;
+        state.correction = 0;
         motor_set(STRAIGHT_PWM, STRAIGHT_PWM + RIGHT_TRIM_STRAIGHT);
         return;
     }
 
-    /* X3~X6 内按重心渐进纠偏，避免刚压到 X3 或 X6 就切到大差速。 */
-    int near_center = (m & ~NEAR_CENTER) == 0U;
-    {
-        int centered = near_center || (m & CENTER) == CENTER;
-        int inner_off = (m & CENTER) && !centered;
-
-        if (inner_off) {
-            state.curve_out_cnt = 0;
-            if (state.curve_in_cnt < 2) {
-                state.curve_in_cnt++;
-            }
-            if (state.curve_in_cnt >= 2) {
-                state.curve_mode = 1;
-            }
-        }
-        else {
-            state.curve_in_cnt = 0;
-
-            if (centered) {
-                if (state.curve_out_cnt < 5) {
-                    state.curve_out_cnt++;
-                }
-                if (state.curve_out_cnt >= 5) {
-                    state.curve_mode = 0;
-                }
-            }
-            else {
-                state.curve_out_cnt = 0;
-            }
-        }
-    }
-
-    /* 小偏差保持居中时的外轮速度和右轮补偿，只逐步减慢内轮。
-     * 换侧时从第一档重新开始，回中立即清零，不叠加量化位置的微分。 */
-    if (near_center) {
-        int pos = sum / count;
-        if (!state.pd_valid) state.center_correction = 0;
-        int correction = near_correction(pos);
-        state.left = CENTER_PWM + (correction < 0 ? correction : 0);
-        state.right = CENTER_PWM - (correction > 0 ? correction : 0);
-        state.pd_valid = 1;
-        state.previous_error = pos;
-        state.derivative = 0;
-    }
-    /* 累加量直接加到轮速上，且左右反置：
-     *   左侧传感器（X1~X4）→ 加给右轮
-     *   右侧传感器（X5~X8）→ 加给左轮
-     */
-    else {
-        state.center_correction = 0;
-        /* 直道参数 */
-        static const int k_inc[8]     = { 0, 120, 80, 90, 90, 80, 120, 0 };
-        static const int k_dec[8]     = { 0, 60, 80, 0, 0, 80, 60, 0 };
-        /* 弯道参数（多边形）：差速更大、内轮让得更多 */
-        static const int k_inc_curve[8] = { 0, 180, 120, 120, 120, 120, 180, 0 };
-        static const int k_dec_curve[8] = { 0, 80, 100, 40, 40, 100, 80, 0 };
-        const int *inc_tab = state.curve_mode ? k_inc_curve : k_inc;
-        const int *dec_tab = state.curve_mode ? k_dec_curve : k_dec;
-        int lsum = 90;
-        int rsum = 90;
-        int ldec = 0;
-        int rdec = 0;
-        int i2;
-
-        for (i2 = 0; i2 < 4; i2++) {
-            if (m & (1u << i2)) {
-                lsum += inc_tab[i2];
-                ldec += dec_tab[i2];
-            }
-        }
-        for (i2 = 4; i2 < 8; i2++) {
-            if (m & (1u << i2)) {
-                rsum += inc_tab[i2];
-                rdec += dec_tab[i2];
-            }
-        }
-
-		/* 反置：左侧加右轮，右侧加左轮。 */
-		{
-			int base = state.curve_mode ? STRAIGHT_PWM * 80 / 100 : STRAIGHT_PWM;
-
-			state.left = base + rsum - ldec;
-			state.right = base + lsum - rdec;
-		}
-		if (state.left < 0) state.left = 0;
-		if (state.right < 0) state.right = 0;
-
-    }
-
-    {
-        /* 小偏差时保留机械补偿，防止单亮时右轮突然少 30。 */
-        if (near_center || (m & CENTER) == CENTER) {
-            state.right += RIGHT_TRIM_STRAIGHT;
-        }
-
-        /* 长直道提速：两轮同时加同一个量，差速不变。
-         * 不放在 base 里，是因为 curve_mode 可能一直挂着，那样永远提速不了。 */
-        if (state.center_ok
-            && (now - state.center_since) > BOOST_AFTER_MS) {
-            state.left  += BOOST_DELTA;
-            state.right += BOOST_DELTA + BOOST_TRIM_EXTRA;
-        }
-
-        if (state.left > PWM_MAX) state.left = PWM_MAX;
-        if (state.right > PWM_MAX) state.right = PWM_MAX;
-
-        /* ---------- 阻尼（补上原 PD 里的 D） ----------
-         * 位置量化是 20 一跳，微分必须先滤波，否则全是毛刺。
-         * 车往右偏（pos 变大）时，在查表差速之外再压一点右轮，
-         * 抑制直线上的蛇形；出直角弯后的残余偏角也靠它吃掉。
-         */
-        if (!near_center) {
-            int pos = sum / count;
-            int damp;
-
-            if (!state.pd_valid) {
-                state.pd_valid = 1;
-                state.previous_error = pos;
-                state.derivative = 0;
-            }
-            else {
-                state.derivative = (state.derivative * 3
-                                    + (pos - state.previous_error)) / 4;
-                state.previous_error = pos;
-            }
-
-            damp = KD_DAMP * state.derivative;
-            if (damp > 60)  damp = 60;
-            if (damp < -60) damp = -60;
-
-            state.left += damp;
-            state.right -= damp;
-            if (state.left < 0)  state.left = 0;
-            if (state.right < 0) state.right = 0;
-            if (state.left > PWM_MAX)  state.left = PWM_MAX;
-            if (state.right > PWM_MAX) state.right = PWM_MAX;
-        }
-
-    }
-
-    motor_set(state.left, state.right);
+    drive_line(now, sum / count);
 }
